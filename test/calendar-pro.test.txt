@@ -1,0 +1,60 @@
+Test Report — Calendar Pro (anp-10-calendar-pro)
+================================================
+
+Metric              Result
+--------------------  ------------------------------------------
+Total test suites     1 passed
+Total tests           34
+Passed                34
+Failed                0
+Skipped               0
+Confidence Score      9/10
+Regression Coverage   Yes
+
+Suite breakdown (calendar-pro.test.js)
+--------------------------------------
+- entry structure — synced appOption order: 3 passed
+  (appOption order, peek/full-screen openers incl. openEmbed+navigate,
+   renderEmbed peek/year + section-target fallback)
+- general settings — start day, up to 10 tags, toggles, theme: 8 passed
+  (tag parsing caps/edges, normalization defaults, single-JSON load/save,
+   settings prompt incl. task-dot toggle, JSON validation edge cases,
+   4-light/4-dark theme cycle, theme contrast regression)
+- pure date/note-name utilities: 4 passed
+  (daily/weekly/monthly parsing, name formatting, word counting edges,
+   last-three-months, week numbers, markdown table with links)
+- embed fetch/draw — word-count dots data: 6 passed
+  (word-count fetch/draw, theme cycling persistence,
+   task-indicator-off skips getNoteTasks, open/total task counts in draw,
+   fetch cache metadata + snapshot echo, seed-cache populates host state
+   without fetching and identical re-seed is a no-op)
+- single-click navigate/create with confirmation: 4 passed
+  (existing-note navigate, confirmed create with tags, declined/cancelled
+   create, weekly + monthly creation names)
+- markdown Calendar Pro notes (single appOption prompt): 3 passed
+  (month choice + cached report note, settings loop -> yearly note,
+   insertText Monthly at cursor)
+- refactor hardening — invalid dates, failed calls, prompt errors: 4 passed
+  (no today-fallback for invalid dates, fetch failure fallback,
+   throwing confirmation cancels, batched draw-year patch)
+- year view runtime — batched patch rendering (jsdom): 2 passed
+  (12 months from one draw-year call, weekends/dots/task-dots, NOW badge,
+   ghost month indexes, hover word/task-count tooltips, keyboard Enter
+   activation, year-chip picker jump; browser-cache open with zero fetch
+   calls + seed-cache, green freshness-dot footer pill, Refresh gated behind the
+   warning pop-up — cancel no-ops, confirm fetches exactly once)
+
+Notes
+-----
+- Context analysis: pure modules (utils/constants/state) tested directly;
+  app.*-calling modules (calendarApi, features) tested via a factory mock
+  app (createMockApp) exposing only the methods each module calls.
+- Regression coverage locks in: openEmbed+navigate full-screen fix,
+  invalid-date no-today-fallback, batched draw-year rendering,
+  browser-cache no-fetch opens + Refresh pop-up gating, theme
+  contrast minimums (muted >= 4.5:1, no-jot >= 3.0:1, weekend >= 4.5:1
+  vs surface/backgrounds), peek scroll-fit CSS.
+- Known gap (-1 confidence): the peek Flatpickr runtime itself is not
+  executed under jsdom (CDN-loaded); its host protocol is covered via
+  onEmbedCall unit tests and the year-view jsdom runtime test.
+- Raw execution output: calendar-pro.test.log
