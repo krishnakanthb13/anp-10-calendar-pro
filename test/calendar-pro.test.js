@@ -9,10 +9,14 @@ import {
     nextTheme,
 } from "../lib/constants/themes.js";
 import {
+    checkForTasks,
     getEmbedCacheSignature,
+    getOrCreateReportNote,
+    isLocalUuid,
     loadSettings,
     promptSettings,
 } from "../lib/calendarApi.js";
+import { normalizeEmbedDate } from "../lib/features/embedHandlers.js";
 import {
     resetCalendarState,
     calendarState,
@@ -25,12 +29,15 @@ import {
     formatMonthlyNoteName,
     formatWeeklyNoteName,
     getLastThreeMonths,
+    getMonthYearHeader,
     getNotesWithDates,
     getNotesWithMonths,
     getNotesWithWeeks,
+    getWeekInfo,
     getWeekNumber,
     getWeekNumberForFdow,
     getWordCountBucket,
+    normalizeMonthName,
     normalizeSettings,
     parseTagsList,
     validateSettingsValues,
@@ -79,9 +86,9 @@ beforeEach(() => {
 describe("entry structure — synced appOption order", () => {
     it("exposes old.js peek (1st), old.js full year (2nd), calendar-pro notes (3rd)", () => {
         expect(Object.keys(plugin.appOption)).toEqual([
-            "1. Single Month (Peek Viewer)",
-            "2. Full Year (Full-Screen Viewer)",
-            "3. Month / Quarter / Year Notes",
+            "Single Month (Peek Viewer)",
+            "Full Year (Full-Screen Viewer)",
+            "Month / Quarter / Year Notes",
         ]);
         expect(typeof plugin.insertText["Monthly"]).toBe("function");
         expect(typeof plugin.renderEmbed).toBe("function");
@@ -91,13 +98,13 @@ describe("entry structure — synced appOption order", () => {
 
     it("1st option opens the peek viewer, 2nd opens the full-screen year viewer", async () => {
         const app = createMockApp();
-        await plugin.appOption["1. Single Month (Peek Viewer)"](app);
+        await plugin.appOption["Single Month (Peek Viewer)"](app);
         expect(app.openSidebarEmbed).toHaveBeenCalledWith(1, "peek");
 
         // openEmbed alone only registers a sidebar section; the plugin
         // page navigate is what actually displays the full-screen embed.
         app.context.pluginUUID = "plugin-uuid-1";
-        await plugin.appOption["2. Full Year (Full-Screen Viewer)"](app);
+        await plugin.appOption["Full Year (Full-Screen Viewer)"](app);
         expect(app.openEmbed).toHaveBeenCalledWith("year");
         expect(app.navigate).toHaveBeenCalledWith(
             "https://www.amplenote.com/notes/plugins/plugin-uuid-1",
@@ -156,6 +163,19 @@ describe("entry structure — synced appOption order", () => {
         expect(year).toContain("yearTitle");
         expect(year).toContain("palette");
         expect(year).not.toContain("shiftPressed");
+        // Root/page scrollbar is themed like the peek shell's inner scroller
+        // (the year view scrolls on the root element, not inside a shell).
+        expect(year).toContain(
+            "scrollbar-color: var(--cal-border) transparent",
+        );
+        expect(year).toContain("::-webkit-scrollbar-thumb");
+        expect(year).toContain("overscroll-behavior: contain");
+        expect(year).toContain("color-scheme: light");
+        const darkYear = buildYearHtml({
+            settings: normalizeSettings({}),
+            theme: getTheme(4),
+        });
+        expect(darkYear).toContain("color-scheme: dark");
 
         // Sidebar-section re-renders without args fall back via target.
         const sectionApp = createMockApp({
@@ -243,7 +263,7 @@ describe("general settings — start day, up to 10 tags, toggles, theme", () => 
                     }),
                 },
             ),
-        ).toEqual(["", ""]);
+        ).toBeNull();
         expect(
             plugin.validateSettings({}, { [SETTING_KEYS.ALL]: "{broken" })[0],
         ).toMatch(/valid JSON/);
@@ -255,8 +275,8 @@ describe("general settings — start day, up to 10 tags, toggles, theme", () => 
     });
 
     it("validateStoredSettingsValue handles empty and non-object JSON", () => {
-        expect(validateStoredSettingsValue("")).toEqual(["", ""]);
-        expect(validateStoredSettingsValue(undefined)).toEqual(["", ""]);
+        expect(validateStoredSettingsValue("")).toBeNull();
+        expect(validateStoredSettingsValue(undefined)).toBeNull();
         expect(validateStoredSettingsValue("[]")[0]).toMatch(/valid JSON/);
         expect(validateStoredSettingsValue('"just a string"')[0]).toMatch(
             /valid JSON/,
@@ -472,7 +492,8 @@ describe("embed fetch/draw — word-count dots data", () => {
             "draw",
             new Date(2026, 1, 3),
         );
-        expect(drawn).toEqual([true, "some", 0, 0, 2, 4]);
+        // Dismissed tasks are excluded from the total: 4 tasks - 1 dismissed.
+        expect(drawn).toEqual([true, "some", 0, 0, 2, 3]);
     });
 
     it("fetch stamps cache metadata and cache-snapshot echoes the same refresh", async () => {
@@ -492,6 +513,11 @@ describe("embed fetch/draw — word-count dots data", () => {
 
     it("seed-cache populates host state from the browser cache without fetching; identical re-seed is a no-op", async () => {
         const app = createMockApp();
+        // The host only accepts a payload whose signature matches its settings.
+        seedStoredSettings(app, {
+            tags: ["daily-jots"],
+            showWordCountDots: true,
+        });
         const payload = {
             jots: [
                 {
@@ -606,9 +632,13 @@ describe("single-click navigate/create with confirmation", () => {
             false,
             "7",
         );
-        expect(app.createNote).toHaveBeenCalledWith("Week 7 of 2026", [
-            "daily-jots",
-        ]);
+        // The week + week-year are derived from the row date; the legacy
+        // week-number argument is ignored.
+        const weekInfo = getWeekInfo(new Date(2026, 1, 1), 1);
+        expect(app.createNote).toHaveBeenCalledWith(
+            `Week ${weekInfo.week} of ${weekInfo.weekYear}`,
+            ["daily-jots"],
+        );
 
         await plugin.onEmbedCall(
             app,
@@ -641,8 +671,10 @@ describe("markdown Calendar Pro notes (single appOption prompt)", () => {
             "December",
         ][now.getMonth()];
         app.prompt.mockResolvedValue(["month"]);
+        // Tag-only fetches (undefined query) return the daily jots; the
+        // report-note lookup (a different query) returns nothing.
         app.filterNotes.mockImplementation(async ({ query }) =>
-            query && query.includes(monthName)
+            !query || query.includes(monthName)
                 ? [
                       {
                           uuid: "u-today",
@@ -653,7 +685,7 @@ describe("markdown Calendar Pro notes (single appOption prompt)", () => {
         );
 
         const uuid =
-            await plugin.appOption["3. Month / Quarter / Year Notes"](app);
+            await plugin.appOption["Month / Quarter / Year Notes"](app);
         expect(typeof uuid).toBe("string");
 
         const choiceInputs = app.prompt.mock.calls[0][1].inputs;
@@ -686,7 +718,7 @@ describe("markdown Calendar Pro notes (single appOption prompt)", () => {
         ];
         app.prompt.mockImplementation(async () => promptQueue.shift());
 
-        await plugin.appOption["3. Month / Quarter / Year Notes"](app);
+        await plugin.appOption["Month / Quarter / Year Notes"](app);
         expect(app.prompt).toHaveBeenCalledTimes(3);
         expect(readStoredSettings(app).tags).toEqual(["daily-jots"]);
         const yearlyContent = app.replaceNoteContent.mock.calls[0][1];
@@ -713,11 +745,13 @@ describe("refactor hardening — invalid dates, failed calls, prompt errors", ()
         expect(
             await plugin.onEmbedCall(app, "navigate", "not-a-date", false, ""),
         ).toMatchObject({ cancelled: true });
+        // The legacy empty week-number no longer cancels: the week is derived
+        // from the date. An invalid date still cancels.
         expect(
             await plugin.onEmbedCall(
                 app,
                 "navigate-week",
-                new Date(2026, 1, 1),
+                "not-a-date",
                 false,
                 "",
             ),
@@ -953,9 +987,24 @@ describe("year view runtime — batched patch rendering (jsdom)", () => {
                 `February 3, ${year}`,
             ]);
 
-            // Keyboard activation: Enter on a focused day cell clicks it.
-            expect(feb3.getAttribute("tabindex")).toBe("0");
+            // Keyboard activation: Enter on any day cell clicks it, but the
+            // grid uses a roving tabindex (one tab stop, arrows move focus).
+            expect(feb3.getAttribute("tabindex")).toBe("-1");
             expect(feb3.getAttribute("role")).toBe("button");
+            const focusedDay = doc.querySelector('.yr-day[tabindex="0"]');
+            expect(focusedDay).not.toBeNull();
+            expect(doc.querySelectorAll('.yr-day[tabindex="0"]')).toHaveLength(
+                1,
+            );
+            focusedDay.focus();
+            focusedDay.dispatchEvent(
+                new dom.window.KeyboardEvent("keydown", {
+                    key: "ArrowRight",
+                    bubbles: true,
+                }),
+            );
+            expect(doc.activeElement.getAttribute("tabindex")).toBe("0");
+            expect(focusedDay.getAttribute("tabindex")).toBe("-1");
             calls.length = 0;
             feb3.dispatchEvent(
                 new dom.window.KeyboardEvent("keydown", {
@@ -973,6 +1022,10 @@ describe("year view runtime — batched patch rendering (jsdom)", () => {
             );
             await new Promise((resolve) => setTimeout(resolve, 20));
             expect(doc.querySelector("#yearPicker").hidden).toBe(false);
+            // Focus moves into the panel so Escape works immediately.
+            expect(doc.activeElement.classList.contains("year-chip")).toBe(
+                true,
+            );
             const chips = [...doc.querySelectorAll(".year-chip")];
             expect(chips).toHaveLength(12);
             calls.length = 0;
@@ -1006,7 +1059,7 @@ describe("year view runtime — batched patch rendering (jsdom)", () => {
         const signature = getEmbedCacheSignature(settings);
         const refreshedAt = Date.now(); // today -> green freshness dot
         const seededCache = {
-            version: 1,
+            version: 2,
             signature,
             refreshedAt,
             maxWordCount: 100,
@@ -1022,28 +1075,24 @@ describe("year view runtime — batched patch rendering (jsdom)", () => {
                     wordCount: 50,
                 },
             ],
-            years: {
-                [String(year)]: {
-                    weekly: [
-                        {
-                            week: "7",
-                            year,
-                            hasTasks: "done",
-                            openTaskCount: 0,
-                            totalTaskCount: 3,
-                        },
-                    ],
-                    monthly: [
-                        {
-                            month: "February",
-                            year,
-                            hasTasks: "done",
-                            openTaskCount: 0,
-                            totalTaskCount: 3,
-                        },
-                    ],
+            weekly: [
+                {
+                    week: "7",
+                    year,
+                    hasTasks: "done",
+                    openTaskCount: 0,
+                    totalTaskCount: 3,
                 },
-            },
+            ],
+            monthly: [
+                {
+                    month: "February",
+                    year,
+                    hasTasks: "done",
+                    openTaskCount: 0,
+                    totalTaskCount: 3,
+                },
+            ],
         };
         const calls = [];
         const html = buildYearHtml({ settings, theme: getTheme(0) });
@@ -1052,7 +1101,7 @@ describe("year view runtime — batched patch rendering (jsdom)", () => {
             url: "https://www.amplenote.com",
             beforeParse(window) {
                 window.localStorage.setItem(
-                    "calendarPro.cache.v1",
+                    "calendarPro.cache.v2",
                     JSON.stringify(seededCache),
                 );
                 window.callAmplenotePlugin = async (name, ...args) => {
@@ -1062,8 +1111,8 @@ describe("year view runtime — batched patch rendering (jsdom)", () => {
                             year,
                             maxWordCount: 100,
                             daily: seededCache.daily,
-                            weekly: seededCache.years[String(year)].weekly,
-                            monthly: seededCache.years[String(year)].monthly,
+                            weekly: seededCache.weekly,
+                            monthly: seededCache.monthly,
                         };
                     }
                     return null;
@@ -1122,6 +1171,486 @@ describe("year view runtime — batched patch rendering (jsdom)", () => {
             await new Promise((resolve) => setTimeout(resolve, 150));
             expect(calls.filter((c) => c[0] === "fetch")).toHaveLength(1);
             expect(doc.querySelector(".cal-modal-backdrop")).toBeNull();
+        } finally {
+            dom.window.close();
+        }
+    });
+});
+
+describe("audit fixes — regressions", () => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const readReportNotes = (app) =>
+        JSON.parse(app.settings[SETTING_KEYS.REPORT_NOTES] || "{}");
+
+    it("week info never crashes and pairs boundary weeks with the correct week-year", () => {
+        expect(getWeekInfo(new Date(2025, 11, 29), 1)).toEqual({
+            week: 1,
+            weekYear: 2026,
+        });
+        expect(getWeekInfo(new Date(2025, 11, 29), 7)).toEqual({
+            week: 53,
+            weekYear: 2025,
+        });
+        expect(getWeekInfo(new Date(2026, 0, 4), 7)).toEqual({
+            week: 1,
+            weekYear: 2026,
+        });
+        expect(getWeekInfo(new Date(2026, 1, 4), 3)).toEqual({
+            week: 6,
+            weekYear: 2026,
+        });
+
+        for (let fdow = 1; fdow <= 7; fdow += 1) {
+            [
+                new Date(2015, 0, 1),
+                new Date(2020, 11, 31),
+                new Date(2025, 11, 28),
+                new Date(2026, 0, 1),
+                new Date(2031, 11, 29),
+            ].forEach((date) => {
+                let info;
+                expect(() => {
+                    info = getWeekInfo(date, fdow);
+                }).not.toThrow();
+                expect(info.week).toBeGreaterThanOrEqual(1);
+                expect(info.week).toBeLessThanOrEqual(53);
+            });
+        }
+    });
+
+    it("markdown week labels follow each row, including a mid-week month start", () => {
+        const labels = (monthYear) =>
+            createMonthlyCalendarMarkdown(new Map(), monthYear, { fdow: 1 })
+                .trim()
+                .split("\n")
+                .slice(3)
+                .map((line) => line.split("|")[1]);
+        // Feb 2026 starts Sunday (6 leading blanks): the second row must be
+        // CW6, not a repeat of CW5.
+        expect(labels("2-2026")).toEqual(["CW5", "CW6", "CW7", "CW8", "CW9"]);
+        expect(labels("9-2026")).toEqual([
+            "CW36",
+            "CW37",
+            "CW38",
+            "CW39",
+            "CW40",
+        ]);
+    });
+
+    it("weekly boundary navigation and drawing use the week-year", async () => {
+        const app = createMockApp();
+        seedStoredSettings(app, { tags: ["daily-jots"], fdow: 1 });
+        app.prompt.mockResolvedValue([true]);
+
+        const result = await plugin.onEmbedCall(
+            app,
+            "navigate-week",
+            new Date(2025, 11, 29),
+            false,
+            "53",
+        );
+        expect(result.created).toBe(true);
+        expect(app.createNote).toHaveBeenCalledWith("Week 1 of 2026", [
+            "daily-jots",
+        ]);
+
+        setFetchedJots({
+            weekJots: [
+                {
+                    week: "1",
+                    year: 2026,
+                    uuid: "w1",
+                    hasTasks: "some",
+                    openTaskCount: 1,
+                    totalTaskCount: 2,
+                },
+            ],
+        });
+        expect(
+            await plugin.onEmbedCall(
+                app,
+                "draw-week",
+                new Date(2025, 11, 29),
+                false,
+                "53",
+            ),
+        ).toEqual([true, "some", 1, 2]);
+    });
+
+    it("invalid ISO dates are rejected instead of rolling over", () => {
+        expect(normalizeEmbedDate("2026-02-30")).toBeNull();
+        expect(normalizeEmbedDate("2026-13-01")).toBeNull();
+        expect(normalizeEmbedDate("2026-00-10")).toBeNull();
+        expect(normalizeEmbedDate("2026-02-03")).toEqual(new Date(2026, 1, 3));
+    });
+
+    it("date-name parsing ignores month-prefixed words and multi-date titles", () => {
+        [
+            "Marketing plan 3 2026",
+            "Janitor training 5 2026",
+            "Marathon 4 2026",
+            "February 3, 2026 to March 5, 2026",
+        ].forEach((name) => {
+            expect(getNotesWithDates([{ uuid: "x", name }])).toEqual([]);
+        });
+        expect(
+            getNotesWithDates([{ uuid: "y", name: "Sept 5, 2026" }])[0],
+        ).toMatchObject({ month: "September", day: "5", year: "2026" });
+        expect(normalizeMonthName("Sept")).toBe("September");
+    });
+
+    it("promptSettings rejects invalid tags, reports toggle changes, and preserves unknown fields", async () => {
+        const app = createMockApp();
+        seedStoredSettings(app, {
+            fdow: 1,
+            tags: ["daily-jots"],
+            highlightWeekends: true,
+            showWordCountDots: false,
+            showTaskIndicators: true,
+            customField: "keep",
+        });
+
+        app.prompt.mockResolvedValue(["1", "bad tag", true, false, true]);
+        const rejected = await promptSettings(app);
+        expect(rejected.status).toBe("canceled");
+        expect(app.alert).toHaveBeenCalled();
+        expect(loadSettings(app).tags).toEqual(["daily-jots"]);
+
+        app.prompt.mockResolvedValue(["1", "daily-jots", false, true, true]);
+        const toggled = await promptSettings(app);
+        expect(toggled.status).toBe("updated");
+        expect(loadSettings(app).showWordCountDots).toBe(true);
+        expect(readStoredSettings(app).customField).toBe("keep");
+    });
+
+    it("creation requires an explicit true confirmation", async () => {
+        const app = createMockApp();
+        for (const value of [[], 0, [false], "true"]) {
+            app.prompt.mockResolvedValue(value);
+            expect(
+                await plugin.onEmbedCall(
+                    app,
+                    "navigate",
+                    "2026-02-05",
+                    false,
+                    "",
+                ),
+            ).toMatchObject({ cancelled: true });
+        }
+        expect(app.createNote).not.toHaveBeenCalled();
+    });
+
+    it("seed-cache rejects stale signatures and drops temporary local UUIDs", async () => {
+        const app = createMockApp();
+        seedStoredSettings(app, { tags: ["daily-jots"] });
+        const payload = {
+            jots: [
+                {
+                    day: 3,
+                    month: "February",
+                    year: 2026,
+                    uuid: "local-abc",
+                    wordCount: 10,
+                },
+            ],
+            weekJots: [],
+            monthJots: [],
+            refreshedAt: 1,
+            signature: "other|0|1",
+            year: 2026,
+        };
+
+        const rejectedSeed = await plugin.onEmbedCall(
+            app,
+            "seed-cache",
+            payload,
+        );
+        expect(rejectedSeed.applied).toBe(false);
+        expect(rejectedSeed.rejected).toBe(true);
+        expect(calendarState.jots).toHaveLength(0);
+
+        const accepted = await plugin.onEmbedCall(app, "seed-cache", {
+            ...payload,
+            signature: "daily-jots|0|1",
+        });
+        expect(accepted.applied).toBe(true);
+        expect(accepted.jotsCount).toBe(0);
+    });
+
+    it("report-note creation never persists a local UUID", async () => {
+        const app = createMockApp();
+        app.createNote.mockResolvedValue("local-report");
+        const uuid = await getOrCreateReportNote(app, "monthly");
+        expect(uuid).toBe("local-report");
+        expect(isLocalUuid(uuid)).toBe(true);
+        expect(app.settings[SETTING_KEYS.REPORT_NOTES]).toBeUndefined();
+    });
+
+    it("report generation heals a stale cached UUID", async () => {
+        const app = createMockApp();
+        seedStoredSettings(app, { tags: ["daily-jots"] });
+        app.settings[SETTING_KEYS.REPORT_NOTES] = JSON.stringify({
+            monthlyNoteUUID: "stale-uuid",
+        });
+        app.prompt.mockResolvedValue(["month"]);
+        app.createNote.mockResolvedValue("fresh-report");
+        app.replaceNoteContent
+            .mockRejectedValueOnce(new Error("note not found"))
+            .mockResolvedValueOnce(undefined);
+
+        await plugin.appOption["Month / Quarter / Year Notes"](app);
+
+        expect(app.replaceNoteContent).toHaveBeenCalledTimes(2);
+        expect(app.replaceNoteContent.mock.calls[1][0]).toEqual({
+            uuid: "fresh-report",
+        });
+        expect(readReportNotes(app).monthlyNoteUUID).toBe("fresh-report");
+        expect(readStoredSettings(app).monthlyNoteUUID).toBeUndefined();
+        expect(app.navigate).toHaveBeenCalledWith(
+            "https://www.amplenote.com/notes/fresh-report",
+        );
+    });
+
+    it("report generation errors are surfaced instead of becoming unhandled rejections", async () => {
+        const app = createMockApp();
+        seedStoredSettings(app, { tags: ["daily-jots"] });
+        app.prompt.mockResolvedValue(["month"]);
+        app.createNote.mockResolvedValue("fresh-report");
+        app.replaceNoteContent.mockRejectedValue(new Error("boom"));
+        const consoleSpy = jest
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+        try {
+            const result =
+                await plugin.appOption["Month / Quarter / Year Notes"](app);
+            expect(result).toBeUndefined();
+            expect(app.alert).toHaveBeenCalled();
+        } finally {
+            consoleSpy.mockRestore();
+        }
+    });
+
+    it("threads newly saved settings into the report and fetches jots once", async () => {
+        const app = createMockApp();
+        const promptQueue = [
+            ["settings"],
+            ["1", "health", true, false, true],
+            ["month"],
+        ];
+        app.prompt.mockImplementation(async () => promptQueue.shift());
+        app.filterNotes.mockResolvedValue([]);
+
+        await plugin.appOption["Month / Quarter / Year Notes"](app);
+
+        const tagCalls = app.filterNotes.mock.calls.filter(
+            ([args]) => args.tag === "health" && !args.query,
+        );
+        expect(tagCalls).toHaveLength(1);
+        expect(loadSettings(app).tags).toEqual(["health"]);
+    });
+
+    it("bounds per-note enrichment concurrency", async () => {
+        const app = createMockApp();
+        let inFlight = 0;
+        let maxInFlight = 0;
+        app.getNoteTasks.mockImplementation(async () => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise((resolve) => setTimeout(resolve, 2));
+            inFlight -= 1;
+            return [];
+        });
+        await checkForTasks(
+            app,
+            Array.from({ length: 30 }, (_unused, i) => ({ uuid: `u${i}` })),
+        );
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(8);
+    });
+
+    it("namespaces the browser cache by plugin UUID", () => {
+        const app = createMockApp({
+            context: { pluginUUID: "plug-uuid-1" },
+        });
+        expect(plugin.renderEmbed(app)).toContain(
+            "calendarPro.cache.v2:plug-uuid-1",
+        );
+    });
+
+    it("countWords excludes front matter, code, and HTML", () => {
+        expect(
+            countWords(
+                "---\ntitle: x\n---\nHello `inline` <b>world</b>\n```js\nconst n = 1;\n```",
+            ),
+        ).toBe(2);
+    });
+
+    it("malformed month/year input does not throw", () => {
+        expect(getMonthYearHeader("bogus")).toBe("|-|?-?|-|?|?|-|");
+        expect(() =>
+            createMonthlyCalendarMarkdown(new Map(), "bogus", { fdow: 1 }),
+        ).not.toThrow();
+    });
+
+    it("client week info and cache signature match the server helpers", async () => {
+        for (const fdow of [1, 3, 7]) {
+            const settings = normalizeSettings({ fdow: String(fdow) });
+            const html = buildYearHtml({ settings, theme: getTheme(0) });
+            const dom = new JSDOM(html, {
+                runScripts: "dangerously",
+                url: "https://www.amplenote.com",
+                beforeParse(window) {
+                    window.callAmplenotePlugin = async () => null;
+                },
+            });
+            try {
+                const clientWeekInfo = dom.window.__calGetWeekInfo;
+                [
+                    new Date(2025, 11, 28),
+                    new Date(2025, 11, 29),
+                    new Date(2026, 0, 1),
+                    new Date(2026, 1, 3),
+                ].forEach((date) => {
+                    const client = clientWeekInfo(
+                        new dom.window.Date(
+                            date.getFullYear(),
+                            date.getMonth(),
+                            date.getDate(),
+                        ),
+                    );
+                    expect({
+                        week: client.week,
+                        weekYear: client.weekYear,
+                    }).toEqual(getWeekInfo(date, fdow));
+                });
+                expect(dom.window.__calCacheSignature()).toBe(
+                    getEmbedCacheSignature(settings),
+                );
+                [
+                    [0, 100],
+                    [10, 100],
+                    [50, 100],
+                    [75, 100],
+                    [100, 100],
+                    [200, 100],
+                ].forEach(([count, max]) => {
+                    expect(dom.window.__calWordBucket(count, max)).toBe(
+                        getWordCountBucket(count, max),
+                    );
+                });
+            } finally {
+                // Let the embed's initial render chain settle before closing
+                // the window (pending timers must not hit a destroyed DOM).
+                await wait(20);
+                dom.window.close();
+            }
+        }
+    });
+
+    it("a tag-only settings change invalidates the cache and triggers a fetch", async () => {
+        const year = new Date().getFullYear();
+        const settings = normalizeSettings({ tags: "daily-jots" });
+        const signature = getEmbedCacheSignature(settings);
+        const seededCache = {
+            version: 2,
+            signature,
+            refreshedAt: Date.now(),
+            maxWordCount: 0,
+            daily: [],
+            weekly: [],
+            monthly: [],
+        };
+        const calls = [];
+        const html = buildYearHtml({ settings, theme: getTheme(0) });
+        const dom = new JSDOM(html, {
+            runScripts: "dangerously",
+            url: "https://www.amplenote.com",
+            beforeParse(window) {
+                window.localStorage.setItem(
+                    "calendarPro.cache.v2",
+                    JSON.stringify(seededCache),
+                );
+                window.callAmplenotePlugin = async (name, ...args) => {
+                    calls.push([name, ...args]);
+                    if (name === "seed-cache") {
+                        return { applied: true, signature };
+                    }
+                    if (name === "settings") {
+                        return {
+                            status: "changed",
+                            settings: normalizeSettings({ tags: "health" }),
+                        };
+                    }
+                    if (name === "fetch") return {};
+                    if (name === "draw-year") {
+                        return {
+                            year,
+                            daily: [],
+                            weekly: [],
+                            monthly: [],
+                            maxWordCount: 0,
+                        };
+                    }
+                    return null;
+                };
+            },
+        });
+        try {
+            await wait(120);
+            expect(calls.filter((c) => c[0] === "fetch")).toHaveLength(0);
+            dom.window.document
+                .querySelector("#settingsBtn")
+                .dispatchEvent(
+                    new dom.window.MouseEvent("click", { bubbles: true }),
+                );
+            await wait(150);
+            expect(
+                calls.filter((c) => c[0] === "fetch").length,
+            ).toBeGreaterThan(0);
+        } finally {
+            dom.window.close();
+        }
+    });
+
+    it("ignores a legacy v1 browser cache and fetches fresh data", async () => {
+        const year = new Date().getFullYear();
+        const settings = normalizeSettings({ tags: "daily-jots" });
+        const calls = [];
+        const html = buildYearHtml({ settings, theme: getTheme(0) });
+        const dom = new JSDOM(html, {
+            runScripts: "dangerously",
+            url: "https://www.amplenote.com",
+            beforeParse(window) {
+                window.localStorage.setItem(
+                    "calendarPro.cache.v2",
+                    JSON.stringify({
+                        version: 1,
+                        signature: getEmbedCacheSignature(settings),
+                        daily: [],
+                        years: {},
+                    }),
+                );
+                window.callAmplenotePlugin = async (name, ...args) => {
+                    calls.push([name, ...args]);
+                    if (name === "fetch") return {};
+                    if (name === "draw-year") {
+                        return {
+                            year,
+                            daily: [],
+                            weekly: [],
+                            monthly: [],
+                            maxWordCount: 0,
+                        };
+                    }
+                    return null;
+                };
+            },
+        });
+        try {
+            await wait(120);
+            expect(
+                calls.filter((c) => c[0] === "fetch").length,
+            ).toBeGreaterThan(0);
         } finally {
             dom.window.close();
         }

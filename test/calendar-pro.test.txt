@@ -4,8 +4,8 @@ Test Report — Calendar Pro (anp-10-calendar-pro)
 Metric              Result
 --------------------  ------------------------------------------
 Total test suites     1 passed
-Total tests           34
-Passed                34
+Total tests           53
+Passed                53
 Failed                0
 Skipped               0
 Confidence Score      9/10
@@ -40,9 +40,20 @@ Suite breakdown (calendar-pro.test.js)
 - year view runtime — batched patch rendering (jsdom): 2 passed
   (12 months from one draw-year call, weekends/dots/task-dots, NOW badge,
    ghost month indexes, hover word/task-count tooltips, keyboard Enter
-   activation, year-chip picker jump; browser-cache open with zero fetch
-   calls + seed-cache, green freshness-dot footer pill, Refresh gated behind the
-   warning pop-up — cancel no-ops, confirm fetches exactly once)
+   activation, roving tabindex/arrow navigation, year-chip picker jump;
+   browser-cache open with zero fetch calls + seed-cache, green freshness-dot
+   footer pill, Refresh gated behind the warning pop-up — cancel no-ops,
+   confirm fetches exactly once)
+- audit fixes — regressions: 19 passed
+  (week info for all 7 start days incl. year boundaries, per-row markdown
+   week labels, week-year navigation/drawing, strict ISO date validation,
+   phantom-jot parsing rejection, invalid-tag rejection + toggle status +
+   unknown-field preservation, explicit-true creation confirmation,
+   seed signature/local-UUID rejection, report-note local-UUID omission,
+   stale report UUID healing, report error surfacing, settings threading +
+   single report fetch, bounded enrichment concurrency, cache namespacing,
+   countWords hardening, malformed month/year guard, client/server week +
+   signature cross-checks, tag-change cache invalidation, v1 cache migration)
 
 Notes
 -----
@@ -53,7 +64,10 @@ Notes
   invalid-date no-today-fallback, batched draw-year rendering,
   browser-cache no-fetch opens + Refresh pop-up gating, theme
   contrast minimums (muted >= 4.5:1, no-jot >= 3.0:1, weekend >= 4.5:1
-  vs surface/backgrounds), peek scroll-fit CSS.
+  vs surface/backgrounds), peek scroll-fit CSS, Sunday-start week-number
+  crash, markdown second-row week labels, week-year boundary notes,
+  tag-change cache invalidation, report-note UUID separation/healing,
+  bounded enrichment concurrency, and client/server algorithm drift.
 - Known gap (-1 confidence): the peek Flatpickr runtime itself is not
   executed under jsdom (CDN-loaded); its host protocol is covered via
   onEmbedCall unit tests and the year-view jsdom runtime test.
