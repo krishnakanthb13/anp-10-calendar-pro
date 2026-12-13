@@ -2,14 +2,32 @@
 
 Two calendars in one plugin: interactive **peek/full-year embeds** plus generated **markdown calendar notes** — all sharing a single settings object, themes, and tags.
 
+🎬 Watch the walkthrough: https://youtu.be/9dJ44AANfWM
+
+## Installation
+
+Install Calendar Pro from the Amplenote Plugin Marketplace: https://www.amplenote.com/plugins/36dwpzEP5QoAcJ6GDeHor1SS — or manually:
+
+1. **Create a plugin note** — e.g. named "Calendar Pro Plugin".
+2. **Add this metadata table** at the very top of the note:
+
+| Field         | Value                                                                                              |
+| :------------ | :------------------------------------------------------------------------------------------------- |
+| `name`        | Calendar Pro                                                                                       |
+| `description` | Peek/full-year calendar embeds plus Month/Quarter/Year markdown notes, sharing one settings object |
+| `icon`        | `calendar_month`                                                                                   |
+| `setting`     | Calendar Pro Settings                                                                              |
+| `setting`     | Calendar Pro Report Notes                                                                          |
+
+Both `setting` rows are needed: the plugin stores its JSON configuration under `Calendar Pro Settings` and report-note UUIDs under `Calendar Pro Report Notes` (internal — managed automatically; leave it untouched. See [Configuration](#configuration)). 3. **Insert a code block** below the table and set its type to `javascript`. 4. **Paste the compiled code** from [`build/calendar-pro.compiled.js`](./build/calendar-pro.compiled.js) into that block. 5. **Activate** — go to **Account Settings → Plugins** and select the note you just created.
+
 ## Quick Start
 
-1. Install **`build/calendar-pro.compiled.js`** as an Amplenote plugin (copy its contents into a new plugin).
-2. From the app menu, choose:
+1. From the app menu, choose:
     - **Single Month (Peek Viewer)** — month calendar in the Peek Viewer, or
     - **Full Year (Full-Screen Viewer)** — all 12 months full-screen, or
     - **Month / Quarter / Year Notes** — generate a markdown calendar note.
-3. First run: open **Month / Quarter / Year Notes → Settings** (or the gear button in either viewer) and confirm the **start day** and **tags** (defaults: Monday, `daily-jots`).
+2. First run: open **Month / Quarter / Year Notes → Settings** (or the gear button in either viewer) and confirm the **start day** and **tags** (defaults: Monday, `daily-jots`).
 
 Developers:
 
@@ -99,8 +117,8 @@ Edit settings via **Month / Quarter / Year Notes → Settings** or either viewer
 - [SECURITY.md](./SECURITY.md) — security audits (latest: 0 Critical / 0 Warning)
 - [test/calendar-pro.test.md](./test/calendar-pro.test.md) — test report (53 tests)
 
-## Contributing & License
+## Technical Details
 
 Source layout: slim entry `calendar-pro.js` composing `lib/` modules (constants, utils, state/API, embed HTML builders, features) — see [CODE_DOCUMENTATION.md](./CODE_DOCUMENTATION.md). Build with `node esbuild.js 10` from the repo root; run the Jest suite as shown in Quick Start.
 
-No `LICENSE` file is present in this folder yet; treat the plugin as internal/staging until one is added.
+Licensed under the GNU General Public License v3 — see [LICENSE](./LICENSE).

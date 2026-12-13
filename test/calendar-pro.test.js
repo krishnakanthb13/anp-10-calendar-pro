@@ -151,6 +151,10 @@ describe("entry structure — synced appOption order", () => {
         expect(peek).toContain("cal-modal-backdrop");
         expect(peek).toContain("Refresh calendar data?");
         expect(peek).toContain("Refreshed today");
+        // Weekday headers must out-specify flatpickr's span.flatpickr-weekday
+        // default (dark translucent text) so dark themes stay readable.
+        expect(peek).toContain("span.flatpickr-weekday");
+        expect(peek).toContain("--cal-on-accent");
         expect(peek).not.toContain("Last refreshed:");
         expect(peek).toContain("Theme: Light Default");
         expect(peek).not.toContain("shiftPressed");
@@ -332,6 +336,14 @@ describe("general settings — start day, up to 10 tags, toggles, theme", () => 
             expect(
                 contrast(v["--cal-text"], v["--cal-bg"]),
             ).toBeGreaterThanOrEqual(7);
+            // Text sitting on accent/selected backgrounds (bold, large-ish
+            // controls): dark themes use dark text on their light accents.
+            expect(
+                contrast(v["--cal-on-accent"], v["--cal-accent"]),
+            ).toBeGreaterThanOrEqual(3);
+            expect(
+                contrast(v["--cal-selected-text"], v["--cal-selected-bg"]),
+            ).toBeGreaterThanOrEqual(3);
         }
     });
 });

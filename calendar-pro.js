@@ -36,8 +36,26 @@ export default {
     insertText: {
         Monthly: insertMonthlyCalendar,
     },
+    /**
+     * Builds the peek or full-year embed HTML document.
+     * @param {object} app - Amplenote app handle.
+     * @param {...*} args - Host render args (view target / seed data).
+     * @returns {string} Complete HTML document for the embed iframe.
+     */
     renderEmbed: (app, ...args) => renderCalendarEmbed(app, ...args),
+    /**
+     * Handles embed -> host calls (fetch, draw, navigate, seed-cache, ...).
+     * @param {object} app - Amplenote app handle.
+     * @param {...*} args - Call type plus embed-supplied arguments.
+     * @returns {Promise<*>} JSON-serializable result for the embed.
+     */
     onEmbedCall: (app, ...args) => handleEmbedCall(app, ...args),
+    /**
+     * Validates the single stored settings value before the host saves it.
+     * @param {object} app - Amplenote app handle.
+     * @param {object} settings - Candidate settings map (host-supplied).
+     * @returns {string[]|null} Error verdicts, or null when valid (host falsy contract).
+     */
     validateSettings: (app, settings) =>
         validateStoredSettingsValue(settings?.[SETTING_KEYS.ALL]),
 };

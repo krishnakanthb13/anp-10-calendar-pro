@@ -132,11 +132,7 @@ function formatMonthlyNoteName(date) {
 var MS_PER_WEEK = 7 * 24 * 60 * 60 * 1e3;
 function getWeekInfo(date, fdow = 1) {
   const startDow = (Number(fdow) % 7 + 7) % 7;
-  const start = new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate()
-  );
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   const offset = (start.getDay() - startDow + 7) % 7;
   start.setDate(start.getDate() - offset);
   const pivot = new Date(
@@ -197,6 +193,7 @@ var CALENDAR_THEMES = [
       "--cal-today-border": "#5985E1",
       "--cal-selected-bg": "#5985E1",
       "--cal-selected-text": "#FFFFFF",
+      "--cal-on-accent": "#FFFFFF",
       "--cal-chip-bg": "#FFFFFF",
       "--cal-dot-1": "#7BA7E8",
       "--cal-dot-2": "#5DA65D",
@@ -220,6 +217,7 @@ var CALENDAR_THEMES = [
       "--cal-today-border": "#1F7FB8",
       "--cal-selected-bg": "#1F7FB8",
       "--cal-selected-text": "#FFFFFF",
+      "--cal-on-accent": "#FFFFFF",
       "--cal-chip-bg": "#FFFFFF",
       "--cal-dot-1": "#6FB3D8",
       "--cal-dot-2": "#3FA37C",
@@ -243,6 +241,7 @@ var CALENDAR_THEMES = [
       "--cal-today-border": "#A86A21",
       "--cal-selected-bg": "#A86A21",
       "--cal-selected-text": "#FFF8EE",
+      "--cal-on-accent": "#FFF8EE",
       "--cal-chip-bg": "#FFFDF7",
       "--cal-dot-1": "#D3A85E",
       "--cal-dot-2": "#7D9B57",
@@ -266,6 +265,7 @@ var CALENDAR_THEMES = [
       "--cal-today-border": "#C24A72",
       "--cal-selected-bg": "#C24A72",
       "--cal-selected-text": "#FFFFFF",
+      "--cal-on-accent": "#FFFFFF",
       "--cal-chip-bg": "#FFFFFF",
       "--cal-dot-1": "#E08CA9",
       "--cal-dot-2": "#5DA65D",
@@ -289,6 +289,7 @@ var CALENDAR_THEMES = [
       "--cal-today-border": "#7FA6F0",
       "--cal-selected-bg": "#5985E1",
       "--cal-selected-text": "#FFFFFF",
+      "--cal-on-accent": "#1E1E24",
       "--cal-chip-bg": "#2E2E38",
       "--cal-dot-1": "#7BA7E8",
       "--cal-dot-2": "#7BC47B",
@@ -312,6 +313,7 @@ var CALENDAR_THEMES = [
       "--cal-today-border": "#56B6E8",
       "--cal-selected-bg": "#1F7FB8",
       "--cal-selected-text": "#FFFFFF",
+      "--cal-on-accent": "#0F2233",
       "--cal-chip-bg": "#1B3A4D",
       "--cal-dot-1": "#6FC3E8",
       "--cal-dot-2": "#63C49B",
@@ -335,6 +337,7 @@ var CALENDAR_THEMES = [
       "--cal-today-border": "#6FCF97",
       "--cal-selected-bg": "#2E8B57",
       "--cal-selected-text": "#FFFFFF",
+      "--cal-on-accent": "#16241B",
       "--cal-chip-bg": "#233B2E",
       "--cal-dot-1": "#7FC8A9",
       "--cal-dot-2": "#8ED081",
@@ -358,6 +361,7 @@ var CALENDAR_THEMES = [
       "--cal-today-border": "#A68BF0",
       "--cal-selected-bg": "#7B5CD6",
       "--cal-selected-text": "#FFFFFF",
+      "--cal-on-accent": "#1B1633",
       "--cal-chip-bg": "#2C2452",
       "--cal-dot-1": "#A68BF0",
       "--cal-dot-2": "#6FD3B4",
@@ -835,23 +839,19 @@ async function checkForTasks(app, notes) {
   });
 }
 async function attachWordCounts(app, dailyJots) {
-  return mapWithConcurrency(
-    dailyJots,
-    ENRICH_CONCURRENCY,
-    async (jot) => {
-      if (!jot?.uuid) return { ...jot, wordCount: 0 };
-      try {
-        const content = await app.getNoteContent({ uuid: jot.uuid });
-        return { ...jot, wordCount: countWords(content) };
-      } catch (error) {
-        console.warn(
-          `Calendar Pro: could not read content for note ${jot.uuid}; word count treated as 0.`,
-          error
-        );
-        return { ...jot, wordCount: 0 };
-      }
+  return mapWithConcurrency(dailyJots, ENRICH_CONCURRENCY, async (jot) => {
+    if (!jot?.uuid) return { ...jot, wordCount: 0 };
+    try {
+      const content = await app.getNoteContent({ uuid: jot.uuid });
+      return { ...jot, wordCount: countWords(content) };
+    } catch (error) {
+      console.warn(
+        `Calendar Pro: could not read content for note ${jot.uuid}; word count treated as 0.`,
+        error
+      );
+      return { ...jot, wordCount: 0 };
     }
-  );
+  });
 }
 function getEmbedCacheSignature(settings) {
   return [
@@ -1166,7 +1166,7 @@ ${themeRootCss(theme)}
     .brand-tile {
       width: 34px; height: 34px; flex: none;
       display: flex; align-items: center; justify-content: center;
-      border-radius: 999px; color: #fff;
+      border-radius: 999px; color: var(--cal-on-accent);
       background: linear-gradient(135deg, var(--cal-accent), color-mix(in srgb, var(--cal-accent) 55%, var(--cal-dot-3)));
       box-shadow: 0 6px 16px var(--cal-ring);
     }
@@ -1226,7 +1226,7 @@ ${themeRootCss(theme)}
       position: relative; flex: none;
       width: 24px; height: 24px; border-radius: 999px;
       display: flex; align-items: center; justify-content: center;
-      background: var(--cal-accent); color: var(--cal-selected-text);
+      background: var(--cal-accent); color: var(--cal-on-accent);
     }
     .cta-icon .material-symbols-outlined { font-size: 15px; }
     .monthly-cta.no-jot .cta-icon { background: var(--cal-chip-bg); color: var(--cal-muted); border: 1px solid var(--cal-border); }
@@ -1296,8 +1296,8 @@ ${themeRootCss(theme)}
       transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
     }
     .cal-modal-btn:hover { border-color: var(--cal-accent); color: var(--cal-accent); background: var(--cal-hover); }
-    .cal-modal-btn.primary { background: var(--cal-accent); border-color: transparent; color: var(--cal-selected-text); }
-    .cal-modal-btn.primary:hover { color: var(--cal-selected-text); filter: brightness(1.1); background: var(--cal-accent); }
+    .cal-modal-btn.primary { background: var(--cal-accent); border-color: transparent; color: var(--cal-on-accent); }
+    .cal-modal-btn.primary:hover { color: var(--cal-on-accent); filter: brightness(1.1); background: var(--cal-accent); }
     .cal-modal-btn[disabled] { opacity: 0.55; cursor: wait; transform: none; }
 
     /* custom month/year navigation (replaces flatpickr's built-in header) */
@@ -1331,9 +1331,9 @@ ${themeRootCss(theme)}
     }
     .month-cell:hover { border-color: var(--cal-accent); color: var(--cal-accent); background: var(--cal-hover); transform: translateY(-1px); }
     .month-cell:active { transform: scale(0.97); }
-    .month-cell.is-active { background: var(--cal-accent); border-color: transparent; color: var(--cal-selected-text); box-shadow: 0 4px 12px var(--cal-ring); }
+    .month-cell.is-active { background: var(--cal-accent); border-color: transparent; color: var(--cal-on-accent); box-shadow: 0 4px 12px var(--cal-ring); }
     .month-cell.is-today { box-shadow: inset 0 0 0 1.5px var(--cal-accent); }
-    .month-cell.is-active.is-today { box-shadow: 0 4px 12px var(--cal-ring), inset 0 0 0 1.5px var(--cal-selected-text); }
+    .month-cell.is-active.is-today { box-shadow: 0 4px 12px var(--cal-ring), inset 0 0 0 1.5px var(--cal-on-accent); }
     .picker-footer { display: flex; gap: 8px; margin-top: 10px; }
     .picker-action {
       flex: 1; height: 32px; border-radius: 999px; cursor: pointer;
@@ -1343,14 +1343,15 @@ ${themeRootCss(theme)}
     }
     .picker-action:hover { border-color: var(--cal-accent); color: var(--cal-accent); background: var(--cal-hover); }
     .picker-action:active { transform: scale(0.97); }
-    .picker-action.primary { background: var(--cal-accent); border-color: transparent; color: var(--cal-selected-text); }
-    .picker-action.primary:hover { color: var(--cal-selected-text); filter: brightness(1.1); background: var(--cal-accent); }
+    .picker-action.primary { background: var(--cal-accent); border-color: transparent; color: var(--cal-on-accent); }
+    .picker-action.primary:hover { color: var(--cal-on-accent); filter: brightness(1.1); background: var(--cal-accent); }
 
     /* flatpickr restyle (peek) */
     .flatpickr-calendar { background: transparent; border: none; box-shadow: none; font-family: inherit; line-height: 1.5; }
+    .flatpickr-calendar:before, .flatpickr-calendar:after { display: none; }
     .flatpickr-months { background: transparent; display: none; }
     .flatpickr-weekdays { background: transparent; }
-    .flatpickr-weekday { color: var(--cal-muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+    span.flatpickr-weekday { color: var(--cal-muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
     .flatpickr-current-month { color: var(--cal-text); font-weight: 700; }
     .flatpickr-monthDropdown-months { background: transparent; color: var(--cal-text); font-weight: 700; text-align: center; }
     .flatpickr-monthDropdown-month { text-align: center; }
@@ -1364,12 +1365,16 @@ ${themeRootCss(theme)}
     }
     .flatpickr-day:hover { background: var(--cal-hover); transform: scale(1.1); z-index: 2; }
     .flatpickr-day.today { font-weight: 800; color: var(--cal-accent); border-color: var(--cal-today-border); box-shadow: inset 0 0 0 1.5px var(--cal-today-border); }
+    .flatpickr-day.today:hover, .flatpickr-day.today:focus { background: var(--cal-hover); color: var(--cal-accent); border-color: var(--cal-today-border); }
     .flatpickr-day.selected, .flatpickr-day.selected:hover { background: var(--cal-selected-bg); color: var(--cal-selected-text); border-color: var(--cal-selected-bg); box-shadow: 0 4px 14px var(--cal-ring); transform: scale(1.06); }
     .flatpickr-day.weekend.selected { color: var(--cal-selected-text); }
+    .flatpickr-day.selected.prevMonthDay, .flatpickr-day.selected.nextMonthDay { background: var(--cal-selected-bg); color: var(--cal-selected-text); border-color: var(--cal-selected-bg); }
     .flatpickr-day.weekend { font-weight: 600; }
-    .flatpickr-day.prevMonthDay, .flatpickr-day.nextMonthDay { opacity: 0.55; }
+    .flatpickr-day.prevMonthDay, .flatpickr-day.nextMonthDay, .flatpickr-day.flatpickr-disabled, .flatpickr-day.notAllowed { color: var(--cal-nojot); opacity: 0.55; }
+    .flatpickr-day.prevMonthDay:hover, .flatpickr-day.nextMonthDay:hover, .flatpickr-day.prevMonthDay:focus, .flatpickr-day.nextMonthDay:focus { background: var(--cal-hover); }
+    .flatpickr-day.flatpickr-disabled:hover { color: var(--cal-nojot); background: transparent; }
     .flatpickr-weekwrapper { width: 40px; }
-    .flatpickr-weeks { width: 40px; padding: 0 !important; }
+    .flatpickr-weekwrapper .flatpickr-weeks { width: 40px; padding: 0 !important; box-shadow: 1px 0 0 var(--cal-border); }
     .flatpickr-weeks span.flatpickr-day, .flatpickr-weeks span.flatpickr-day:hover {
       color: var(--cal-muted); background: transparent; cursor: pointer;
       border-radius: 999px; font-size: 11px; font-weight: 700;
@@ -1413,9 +1418,9 @@ ${themeRootCss(theme)}
     }
     .year-chip:hover { border-color: var(--cal-accent); color: var(--cal-accent); background: var(--cal-hover); transform: translateY(-1px); }
     .year-chip:active { transform: scale(0.96); }
-    .year-chip.is-selected { background: var(--cal-accent); border-color: transparent; color: var(--cal-selected-text); box-shadow: 0 4px 12px var(--cal-ring); }
+    .year-chip.is-selected { background: var(--cal-accent); border-color: transparent; color: var(--cal-on-accent); box-shadow: 0 4px 12px var(--cal-ring); }
     .year-chip.is-today { box-shadow: inset 0 0 0 1.5px var(--cal-accent); }
-    .year-chip.is-selected.is-today { box-shadow: 0 4px 12px var(--cal-ring), inset 0 0 0 1.5px var(--cal-selected-text); }
+    .year-chip.is-selected.is-today { box-shadow: 0 4px 12px var(--cal-ring), inset 0 0 0 1.5px var(--cal-on-accent); }
     .tool-btn {
       display: inline-flex; align-items: center; gap: 5px;
       height: 36px; padding: 0 14px; border-radius: 999px; cursor: pointer;
@@ -1427,8 +1432,8 @@ ${themeRootCss(theme)}
     .tool-btn:hover { transform: translateY(-1px); border-color: var(--cal-accent); color: var(--cal-accent); background: var(--cal-hover); }
     .tool-btn:active { transform: translateY(0) scale(0.97); }
     .tool-btn .material-symbols-outlined { font-size: 19px; }
-    #todayBtn { background: var(--cal-accent); border-color: transparent; color: var(--cal-selected-text); }
-    #todayBtn:hover { color: var(--cal-selected-text); filter: brightness(1.1); background: var(--cal-accent); }
+    #todayBtn { background: var(--cal-accent); border-color: transparent; color: var(--cal-on-accent); }
+    #todayBtn:hover { color: var(--cal-on-accent); filter: brightness(1.1); background: var(--cal-accent); }
     .year-toolbar .theme-caption { width: 100%; padding-top: 2px; }
     .year-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -1466,7 +1471,7 @@ ${themeRootCss(theme)}
       display: inline-block; margin-left: 8px; flex: none;
       font-size: 9px; font-weight: 800; letter-spacing: 0.09em;
       padding: 3px 8px; border-radius: 999px;
-      background: var(--cal-accent); color: var(--cal-selected-text);
+      background: var(--cal-accent); color: var(--cal-on-accent);
     }
     .yr-row { display: grid; grid-template-columns: 28px repeat(7, 1fr); gap: 2px; }
     .yr-dow {
@@ -1490,7 +1495,7 @@ ${themeRootCss(theme)}
       transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
     }
     .yr-day:hover { background: var(--cal-hover); transform: scale(1.07); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12); z-index: 1; }
-    .yr-day.today { background: var(--cal-accent); color: var(--cal-selected-text); font-weight: 800; box-shadow: 0 4px 12px var(--cal-ring); }
+    .yr-day.today { background: var(--cal-accent); color: var(--cal-on-accent); font-weight: 800; box-shadow: 0 4px 12px var(--cal-ring); }
     .yr-day.weekend { font-weight: 600; }
     .year-legend {
       position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 20;
@@ -1592,6 +1597,7 @@ var COMMON_EMBED_JS = `
       Object.keys(result.vars).forEach(function (name) {
         root.style.setProperty(name, result.vars[name]);
       });
+      root.style.colorScheme = result.mode === "dark" ? "dark" : "light";
       CFG.themeName = result.name;
       document.querySelectorAll(".theme-caption").forEach(function (el) {
         el.textContent = "Theme: " + result.name;
@@ -3033,10 +3039,7 @@ async function handleEmbedCall(app, callType, dateArg, _modifierIgnored, _weekNu
         return date ? await navigateDaily(app, settings, date) : { created: false, cancelled: true };
       case "draw-week": {
         if (!date) return [false, void 0, 0, 0];
-        const { week, weekYear } = getWeekInfo(
-          date,
-          settings.fdow
-        );
+        const { week, weekYear } = getWeekInfo(date, settings.fdow);
         const weekJot = getCachedWeeklyJot(week, weekYear);
         return [
           Boolean(weekJot),
@@ -3272,8 +3275,26 @@ var calendar_pro_default = {
   insertText: {
     Monthly: insertMonthlyCalendar
   },
+  /**
+   * Builds the peek or full-year embed HTML document.
+   * @param {object} app - Amplenote app handle.
+   * @param {...*} args - Host render args (view target / seed data).
+   * @returns {string} Complete HTML document for the embed iframe.
+   */
   renderEmbed: (app, ...args) => renderCalendarEmbed(app, ...args),
+  /**
+   * Handles embed -> host calls (fetch, draw, navigate, seed-cache, ...).
+   * @param {object} app - Amplenote app handle.
+   * @param {...*} args - Call type plus embed-supplied arguments.
+   * @returns {Promise<*>} JSON-serializable result for the embed.
+   */
   onEmbedCall: (app, ...args) => handleEmbedCall(app, ...args),
+  /**
+   * Validates the single stored settings value before the host saves it.
+   * @param {object} app - Amplenote app handle.
+   * @param {object} settings - Candidate settings map (host-supplied).
+   * @returns {string[]|null} Error verdicts, or null when valid (host falsy contract).
+   */
   validateSettings: (app, settings) => validateStoredSettingsValue(settings?.[SETTING_KEYS.ALL])
 };
 
