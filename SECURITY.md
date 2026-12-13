@@ -14,6 +14,21 @@ re-scanned after the UI revamp, month/year pickers, single-settings
 consolidation, and task-tick setting. No Critical or Warning findings;
 no code changes required.
 
+**Post-audit integrity hardening (same day, after the full code audit):**
+- The embed browser cache is now namespaced by the installed plugin UUID
+  (`calendarPro.cache.v2:<pluginUUID>`) and the host rejects `seed-cache`
+  payloads whose settings signature does not match its current settings, so
+  one Amplenote account cannot seed another account's calendar in the same
+  browser profile.
+- Cached jot arrays are shape-checked on seed; entries without a UUID or with
+  a temporary `local-` UUID (which changes after sync) are dropped. Report-note
+  UUIDs now live in a separate `Calendar Pro Report Notes` setting, are never
+  persisted while `local-` prefixed, and stale/deleted UUIDs self-heal by
+  exact name + report tag.
+- Invalid ISO-like dates (`2026-02-30`, `2026-13-01`) are rejected instead of
+  rolling into another day; locale-dependent date strings are no longer
+  parsed. Note creation still requires an explicit `true` confirmation.
+
 ## Findings
 
 ### 🔴 Critical
@@ -47,6 +62,10 @@ no code changes required.
 - Navigation targets are only `amplenote.com` note/plugin URLs built from
   app-returned UUIDs (`app.context.pluginUUID`, note handles) — no
   user-supplied URLs are opened.
+- Browser-cache payloads are untrusted input: they are namespaced per plugin,
+  signature-validated by the host, shape-checked, and rendered only via
+  `textContent`/`title` (no HTML parsing). Temporary `local-` UUIDs are never
+  persisted.
 - Dependencies: `npm audit` at repo root reports 0 critical / 0 high
   (19 moderate, dev tooling only); the plugin bundle ships zero npm runtime
   dependencies. Remote runtime loads are limited to the pinned Flatpickr

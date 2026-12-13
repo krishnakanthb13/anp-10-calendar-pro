@@ -6,10 +6,10 @@ Two calendars in one plugin: interactive **peek/full-year embeds** plus generate
 
 1. Install **`build/calendar-pro.compiled.js`** as an Amplenote plugin (copy its contents into a new plugin).
 2. From the app menu, choose:
-    - **1. Single Month (Peek Viewer)** — month calendar in the Peek Viewer, or
-    - **2. Full Year (Full-Screen Viewer)** — all 12 months full-screen, or
-    - **3. Month / Quarter / Year Notes** — generate a markdown calendar note.
-3. First run: open **3. Month / Quarter / Year Notes → Settings** (or the gear button in either viewer) and confirm the **start day** and **tags** (defaults: Monday, `daily-jots`).
+    - **Single Month (Peek Viewer)** — month calendar in the Peek Viewer, or
+    - **Full Year (Full-Screen Viewer)** — all 12 months full-screen, or
+    - **Month / Quarter / Year Notes** — generate a markdown calendar note.
+3. First run: open **Month / Quarter / Year Notes → Settings** (or the gear button in either viewer) and confirm the **start day** and **tags** (defaults: Monday, `daily-jots`).
 
 Developers:
 
@@ -22,11 +22,11 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js anp-10-calendar-pro
 
 ### Three views
 
-| #   | Option                             | What you get                                                                                                                                                                                                                                                                                     |
-| --- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | **Single Month (Peek Viewer)**     | One-month Flatpickr calendar in a scrollable card shell: brand topbar (Today / Refresh / Theme / Settings), custom month navigation + picker, week-number column, a compact Monthly-note icon button beside the month selector, then the tags + jot-count pill and a segmented cache footer pill |
-| 2   | **Full Year (Full-Screen Viewer)** | Sticky glass header with big year title + note counts, 12 bento month cards (current month ringed with a **NOW** badge, ghost month numerals), a floating legend pill, and a floating segmented cache pill (freshness dot + time + Refresh)                                                      |
-| 3   | **Month / Quarter / Year Notes**   | One prompt: **Current Month**, **Current Quarter** (last 3 months), **Current Year** markdown notes — or **Settings** — writing to cached report notes tagged `-reports/-calendar-pro`                                                                                                           |
+| Option                             | What you get                                                                                                                                                                                                                                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Single Month (Peek Viewer)**     | One-month Flatpickr calendar in a scrollable card shell: brand topbar (Today / Refresh / Theme / Settings), custom month navigation + picker, week-number column, a compact Monthly-note icon button beside the month selector, then the tags + jot-count pill and a segmented cache footer pill |
+| **Full Year (Full-Screen Viewer)** | Sticky glass header with big year title + note counts, 12 bento month cards (current month ringed with a **NOW** badge, ghost month numerals), a floating legend pill, and a floating segmented cache pill (freshness dot + time + Refresh)                                                      |
+| **Month / Quarter / Year Notes**   | One prompt: **Current Month**, **Current Quarter** (last 3 months), **Current Year** markdown notes — or **Settings** — writing to cached report notes tagged `-reports/-calendar-pro`                                                                                                           |
 
 `insertText` → **Monthly** also remains: pick a month/year (defaults to the current month) and insert that month's markdown calendar at the cursor, optionally without daily links.
 
@@ -52,15 +52,21 @@ Created names always carry the selected tags (up to 10): daily `February 3, 2026
 
 ### Browser cache & Refresh
 
-The first open fetches your notes once; after that, both viewers open **instantly from a browser-localStorage cache** (jot metadata only — dates, UUIDs, word/task counts; never note content), including month/year navigation and close/reopen. The data is re-fetched **only** when you press **Refresh** (topbar button or the footer pill's button, in either viewer) — which first shows a pop-up explaining that the refresh may take a few moments depending on how many notes match your tags and on your device/connection speed — or when the cache no longer matches your settings (tags/dots/task toggles changed, or a year viewed for the first time). A segmented footer pill at the bottom of each viewer shows a freshness dot (**green** = refreshed today, **red** = older than today, amber/pulsing = refreshing now), the refresh time, and its own small Refresh button. Notes created from a calendar click are folded straight back into the cache, so they show up immediately on the next open.
+The first open fetches your tagged notes once and parses them into daily + weekly + monthly jot metadata (dates, UUIDs, word/task counts — never note content). Both viewers then open **instantly from a browser-localStorage cache**, including month/year navigation and close/reopen. The cache is now **all-years** (no per-year refetching), **namespaced by the installed plugin note UUID** so one Amplenote account cannot seed another in the same browser profile, and its settings signature is re-validated by the host before any seed is accepted. Temporary `local-` UUIDs returned by Amplenote before sync are never persisted.
+
+The data is re-fetched **only** when you press **Refresh** (topbar button or the footer pill's button, in either viewer) — which first shows a pop-up explaining that the refresh may take a few moments depending on how many notes match your tags and on your device/connection speed — or when the cache no longer matches your settings (tags/dots/task toggles changed). A segmented footer pill at the bottom of each viewer shows a freshness dot (**green** = refreshed today, **red** = older than today, amber/pulsing = refreshing now), the refresh time, and its own small Refresh button. Notes created from a calendar click are folded straight back into the cache for the current session (their temporary UUID is not persisted), so a fresh fetch resolves them normally.
+
+### Week numbers & year boundaries
+
+Week numbers use a generic, non-recursive week calculation that works for **all seven first-day-of-week settings**, and weekly notes are keyed by **week-year** (the year containing the week's pivot day). That means December 29 2025 correctly opens/creates **“Week 1 of 2026”** (Monday start) instead of a bogus “Week 1 of 2025”, and January rows can resolve the previous year’s week 52/53. Weekly data is fetched for all years, so boundary rows resolve without a special refetch.
 
 ### Themes
 
-The palette button in both viewers cycles **8 themes — 4 light, then 4 dark** (Light Default/Ocean/Sepia/Rose; Dark Default/Ocean/Forest/Midnight). One persisted choice shared by both viewers; text contrast is held to readable floors in every theme (muted ≥ 4.5:1, de-emphasized days ≥ 3:1).
+The palette button in both viewers cycles **8 themes — 4 light, then 4 dark** (Light Default/Ocean/Sepia/Rose; Dark Default/Ocean/Forest/Midnight). One persisted choice shared by both viewers; text contrast is held to readable floors in every theme (muted ≥ 4.5:1, de-emphasized days ≥ 3:1). Keyboard users get a roving tabindex in the year grid (one tab stop, arrow keys move between days) and both month/year pickers move focus into the panel so Escape works immediately.
 
 ## Configuration
 
-Everything lives in **one** Amplenote setting, **`Calendar Pro Settings`**, stored as JSON and read/written only via `loadSettings`/`saveSettings` (`lib/calendarApi.js`):
+User settings live in **`Calendar Pro Settings`** (JSON), read/written only via `loadSettings`/`saveSettings` (`lib/calendarApi.js`):
 
 ```json
 {
@@ -69,31 +75,29 @@ Everything lives in **one** Amplenote setting, **`Calendar Pro Settings`**, stor
     "highlightWeekends": true,
     "showWordCountDots": false,
     "showTaskIndicators": true,
-    "themeIndex": 0,
-    "monthlyNoteUUID": "…",
-    "quarterlyNoteUUID": "…",
-    "yearlyNoteUUID": "…"
+    "themeIndex": 0
 }
 ```
 
-| Field                              | Meaning                                                                  | Default             |
-| ---------------------------------- | ------------------------------------------------------------------------ | ------------------- |
-| `fdow`                             | First day of week, 1 = Monday … 7 = Sunday (all views + markdown tables) | `1` (Monday)        |
-| `tags`                             | Up to 10 tags filtering jots and applied to created notes                | `["daily-jots"]`    |
-| `highlightWeekends`                | Colour Sat/Sun differently                                               | `true`              |
-| `showWordCountDots`                | Comparative word-count dots (top-left)                                   | `false`             |
-| `showTaskIndicators`               | Task dot (bottom-left)                                                   | `true`              |
-| `themeIndex`                       | 0–7 cycling theme                                                        | `0` (Light Default) |
-| `monthly/quarterly/yearlyNoteUUID` | Cached markdown report notes (internal — plugin-managed)                 | —                   |
+| Field                | Meaning                                                                  | Default             |
+| -------------------- | ------------------------------------------------------------------------ | ------------------- |
+| `fdow`               | First day of week, 1 = Monday … 7 = Sunday (all views + markdown tables) | `1` (Monday)        |
+| `tags`               | Up to 10 tags filtering jots and applied to created notes                | `["daily-jots"]`    |
+| `highlightWeekends`  | Colour Sat/Sun differently                                               | `true`              |
+| `showWordCountDots`  | Comparative word-count dots (top-left)                                   | `false`             |
+| `showTaskIndicators` | Task dot (bottom-left)                                                   | `true`              |
+| `themeIndex`         | 0–7 cycling theme                                                        | `0` (Light Default) |
 
-Edit via **3. Month / Quarter / Year Notes → Settings** or either viewer's gear button; changes apply everywhere immediately. An absent/invalid stored value simply falls back to the defaults above. There are no environment variables; the only runtime network loads are the pinned Flatpickr 4.6.13 JS/CSS and the Material Symbols font CSS used by the embeds.
+Report-note UUIDs are cached in a **separate internal setting**, **`Calendar Pro Report Notes`** (`{ monthlyNoteUUID?, quarterlyNoteUUID?, yearlyNoteUUID? }`). Keeping them apart means persisting a report note can never overwrite user settings that were just saved — `app.settings` is not guaranteed to reflect a `setSetting` within the same invocation. Legacy UUID fields found in `Calendar Pro Settings` are migrated automatically. A cached UUID is healed if the report note was deleted (resolved by exact name + report tag, then recreated).
+
+Edit settings via **Month / Quarter / Year Notes → Settings** or either viewer's gear button; changes apply everywhere immediately. An absent/invalid stored JSON falls back to the defaults above; invalid tag text is rejected with an alert rather than saved. `validateSettings` returns **falsy** when valid (the host contract), and the settings saver preserves unknown/forward-compatible fields. There are no environment variables; the only runtime network loads are the pinned Flatpickr 4.6.13 JS/CSS and the Material Symbols font CSS used by the embeds.
 
 ## API Reference / Documentation
 
 - [CODE_DOCUMENTATION.md](./CODE_DOCUMENTATION.md) — architecture, embed protocol, data flow
 - [DESIGN_PHILOSOPHY.md](./DESIGN_PHILOSOPHY.md) — why it is built this way
 - [SECURITY.md](./SECURITY.md) — security audits (latest: 0 Critical / 0 Warning)
-- [test/calendar-pro.test.md](./test/calendar-pro.test.md) — test report (34 tests)
+- [test/calendar-pro.test.md](./test/calendar-pro.test.md) — test report (53 tests)
 
 ## Contributing & License
 

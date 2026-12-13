@@ -6,9 +6,9 @@ Two good calendar ideas grew separately: a Flatpickr embed for _browsing_ notes 
 
 ## Core principles
 
-### 1. One settings object, one stored setting
+### 1. One user-settings truth; internals kept separate
 
-All configuration (start day, tags, toggles, theme, even report-note caches) lives in a single JSON setting, `Calendar Pro Settings`. First rollout means no migration baggage: absent or invalid JSON simply means defaults. Partial saves merge instead of clobbering, so cycling a theme can never silently reset your tags. Simplicity beats archaeology.
+All user configuration (start day, tags, toggles, theme) lives in one JSON setting, `Calendar Pro Settings`. First rollout means no migration baggage: absent or invalid JSON simply means defaults. Partial saves merge instead of clobbering, so cycling a theme can never silently reset your tags. Report-note UUIDs are the one exception: they live in a separate internal `Calendar Pro Report Notes` setting, because `app.settings` is not guaranteed to reflect a `setSetting` within the same invocation — writing them into the user object could silently roll back settings the user just saved. Simplicity beats archaeology, but correctness beats a tidy schema.
 
 ### 2. Click opens; asking creates
 
@@ -32,11 +32,11 @@ Flatpickr's built-in month dropdown/year input was replaced with purpose-built s
 
 ### 7. Readable by default, in every theme
 
-Eight themes (4 light, 4 dark) share one token system, and muted text is held to a ≥ 4.5:1 contrast floor, de-emphasized days to ≥ 3:1 — "barely visible" is treated as a bug class, locked in by a contrast regression test. Focus rings, keyboard activation on every clickable cell, ARIA labels, and `prefers-reduced-motion` support are part of the design, not polish afterthoughts.
+Eight themes (4 light, 4 dark) share one token system, and muted text is held to a ≥ 4.5:1 contrast floor, de-emphasized days to ≥ 3:1 — "barely visible" is treated as a bug class, locked in by a contrast regression test. Focus rings, keyboard activation on every clickable cell, a roving tabindex in the year grid (one tab stop, arrow keys move), pickers that move focus into their panel, ARIA labels, and `prefers-reduced-motion` support are part of the design, not polish afterthoughts.
 
 ### 8. Fast by default
 
-One batched `draw-year` call instead of ~365 per-cell round-trips; Map-indexed jot lookups instead of linear scans; parallel enrichment; settings read once per host call. The calendar should feel instant even with thousands of daily notes behind the tags.
+One batched `draw-year` call instead of ~365 per-cell round-trips; Map-indexed jot lookups instead of linear scans; one tagged-notes fetch that is parsed into daily/weekly/monthly jots; bounded-concurrency enrichment (8 in flight) instead of an unbounded burst; one fetch for a whole markdown report instead of one per month; settings read once per host call. The calendar should feel instant even with thousands of daily notes behind the tags.
 
 ### 9. Safe by default
 
@@ -44,7 +44,7 @@ Pinned third-party code, escaped interpolation, text-only DOM construction, and 
 
 ### 10. Cached in the browser, refreshed on purpose
 
-Reopening a calendar should never wait on the network: fetched jot metadata is cached in the browser (localStorage) and the host is re-seeded from it, so open/close and month/year navigation are instant. Freshness is explicit, not assumed — the footer pill's dot is green only for a same-day cache and red once it's older — and a real re-fetch happens only when the user presses Refresh (behind a pop-up that sets expectations about the wait) or when settings invalidate the cache. Stale-by-default is avoided; stale-by-choice is a feature.
+Reopening a calendar should never wait on the network: fetched jot metadata is cached in the browser (localStorage) and the host is re-seeded from it, so open/close and month/year navigation are instant. The v2 cache holds all years at once, is namespaced by the installed plugin so one account cannot seed another, and is accepted by the host only when its settings signature matches; otherwise the embed fetches fresh data. Freshness is explicit, not assumed — the footer pill's dot is green only for a same-day cache and red once it's older — and a real re-fetch happens only when the user presses Refresh (behind a pop-up that sets expectations about the wait) or when settings invalidate the cache. Stale-by-default is avoided; stale-by-choice is a feature.
 
 ## Trade-offs (deliberate)
 
