@@ -1,7 +1,8 @@
 (() => {
 // anp-10-calendar-pro/lib/constants/settings.js
 var SETTING_KEYS = {
-  ALL: "Calendar Pro Settings"
+  ALL: "Calendar Pro Settings",
+  REPORT_NOTES: "Calendar Pro Report Notes"
 };
 var MAX_TAGS = 10;
 var DEFAULT_FDOW = 1;
@@ -44,37 +45,47 @@ var MONTH_NAMES = [
 var JOT_TYPES = { MONTH: "monthly", WEEK: "weekly", DAY: "daily" };
 var HAS_TASKS = { NONE: "none", SOME: "some", DONE: "done" };
 function normalizeMonthName(token) {
-  const clean = String(token ?? "").trim();
+  const raw = String(token ?? "").trim();
+  const clean = raw.replace(/\.$/, "").toLowerCase();
+  if (!clean) return "";
   const match = MONTH_NAMES.find(
-    (name) => name.toLowerCase() === clean.toLowerCase() || name.slice(0, 3).toLowerCase() === clean.toLowerCase()
+    (name) => name.toLowerCase() === clean || name.slice(0, 3).toLowerCase() === clean || clean === "sept" && name === "September"
   );
-  return match ?? clean;
+  return match ?? raw;
 }
 function removeOrdinalSuffix(value) {
   return String(value).replace(/(st|nd|rd|th)\b/g, "");
 }
-var DATED_NOTE_REGEX = /(?<day>\b\d{1,2}(?:st|nd|rd|th)?\b)|(?<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)|(?<year>\b\d{4}\b)/g;
+var MONTH_TOKEN = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
+var MONTH_DAY_YEAR_REGEX = new RegExp(
+  `^(?<month>${MONTH_TOKEN})\\s+(?<day>\\d{1,2})(?:st|nd|rd|th)?\\s*,?\\s*(?<year>\\d{4})$`,
+  "i"
+);
+var DAY_MONTH_YEAR_REGEX = new RegExp(
+  `^(?<day>\\d{1,2})(?:st|nd|rd|th)?\\s+(?<month>${MONTH_TOKEN})\\s*,?\\s*(?<year>\\d{4})$`,
+  "i"
+);
 var WEEK_NOTE_REGEX = /^Week (?<week>\b[1-9]\d?) of (?<year>\b\d{4}\b)/gm;
-var MONTH_NOTE_REGEX = /^Month of (?<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?), (?<year>\b\d{4}\b)/gm;
+var MONTH_NOTE_REGEX = new RegExp(
+  `^Month of (?<month>${MONTH_TOKEN}), (?<year>\\b\\d{4}\\b)`,
+  "gm"
+);
 function getNotesWithDates(notes = []) {
   const datedNotes = [];
   for (const currentNote of notes) {
-    const datedNote = { uuid: currentNote.uuid };
-    [...String(currentNote.name ?? "").matchAll(DATED_NOTE_REGEX)].forEach(
-      ({ groups }) => {
-        ["day", "month", "year"].forEach((field) => {
-          if (groups[field]) datedNote[field] = groups[field];
-        });
-      }
-    );
-    const isEligible = ["day", "month", "year"].every(
-      (field) => datedNote[field]
-    );
-    if (!isEligible) continue;
-    datedNote.day = removeOrdinalSuffix(datedNote.day);
-    datedNote.month = normalizeMonthName(datedNote.month);
-    datedNote.type = JOT_TYPES.DAY;
-    datedNotes.push(datedNote);
+    const name = String(currentNote.name ?? "").trim();
+    const match = name.match(MONTH_DAY_YEAR_REGEX) ?? name.match(DAY_MONTH_YEAR_REGEX);
+    const groups = match?.groups;
+    if (!groups?.day || !groups?.month || !groups?.year) continue;
+    const month = normalizeMonthName(groups.month);
+    if (!MONTH_NAMES.includes(month)) continue;
+    datedNotes.push({
+      uuid: currentNote.uuid,
+      day: removeOrdinalSuffix(groups.day),
+      month,
+      year: groups.year,
+      type: JOT_TYPES.DAY
+    });
   }
   return datedNotes;
 }
@@ -119,32 +130,26 @@ function formatMonthlyNoteName(date) {
   return `Month of ${MONTH_NAMES[date.getMonth()]}, ${date.getFullYear()}`;
 }
 var MS_PER_WEEK = 7 * 24 * 60 * 60 * 1e3;
-function getWeekNumber(date, weekStartsOnMonday) {
-  const target = new Date(date.valueOf());
-  const dayNr = weekStartsOnMonday ? target.getDay() === 0 ? 7 : target.getDay() : target.getDay();
-  target.setDate(target.getDate() - dayNr + 4);
-  const yearStart = new Date(target.getFullYear(), 0, 4);
-  const yearStartDayNr = weekStartsOnMonday ? yearStart.getDay() === 0 ? 7 : yearStart.getDay() : yearStart.getDay();
-  yearStart.setDate(yearStart.getDate() - yearStartDayNr + 4);
-  const weekNumber = Math.floor((target - yearStart) / MS_PER_WEEK) + 1;
-  if (weekNumber === 53 && new Date(target.getFullYear(), 11, 31).getDay() < 4) {
-    return 1;
-  }
-  if (weekNumber === 0) {
-    return getWeekNumber(
-      new Date(target.getFullYear() - 1, 11, 31),
-      weekStartsOnMonday
-    );
-  }
-  return weekNumber;
-}
-function getWeekNumberForFdow(date, fdow) {
-  if (fdow === 7) return getWeekNumber(date, false);
-  return getWeekNumber(date, true);
-}
-function parseMonthYear(monthYear) {
-  const [month, year] = String(monthYear).split("-").map(Number);
-  return [MONTH_NAMES[month - 1], year];
+function getWeekInfo(date, fdow = 1) {
+  const startDow = (Number(fdow) % 7 + 7) % 7;
+  const start = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate()
+  );
+  const offset = (start.getDay() - startDow + 7) % 7;
+  start.setDate(start.getDate() - offset);
+  const pivot = new Date(
+    start.getFullYear(),
+    start.getMonth(),
+    start.getDate() + 3
+  );
+  const weekYear = pivot.getFullYear();
+  const jan4 = new Date(weekYear, 0, 4);
+  const jan4Offset = (jan4.getDay() - startDow + 7) % 7;
+  const week1Start = new Date(weekYear, 0, 4 - jan4Offset);
+  const week = Math.round((start - week1Start) / MS_PER_WEEK) + 1;
+  return { week, weekYear };
 }
 function formatMonthYear(month, year) {
   return `${month}-${year}`;
@@ -170,7 +175,7 @@ function formatGeneratedTimestamp(now = /* @__PURE__ */ new Date()) {
 }
 function countWords(content) {
   if (typeof content !== "string" || !content.trim()) return 0;
-  const text = content.replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#>*`~|]/g, " ");
+  const text = content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, " ").replace(/```[\s\S]*?```/g, " ").replace(/~~~[\s\S]*?~~~/g, " ").replace(/`[^`\n]*`/g, " ").replace(/<[^>\n]+>/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#>*`~|]/g, " ");
   return text.split(/\s+/).filter(Boolean).length;
 }
 
@@ -418,31 +423,37 @@ function normalizeSettings(raw = {}) {
     themeIndex: normalizeThemeIndex(raw.themeIndex)
   };
 }
+var TAG_PATTERN = /^\^?[\w-]+(?:\/[\w-]+)*$/;
+function isValidTag(tag) {
+  return TAG_PATTERN.test(String(tag ?? ""));
+}
 function validateSettingsValues(settings = {}) {
   const fdowRaw = settings.fdow;
   const tagsRaw = settings.tags;
   const fdowVerdict = /^[1-7]$/.test(String(fdowRaw ?? "")) ? "" : "The first day of the week needs to be a number value between 1 and 7, where 1 = Monday, 2 = Tuesday etc.";
   const tags = parseTagsList(tagsRaw);
   const standaloneTags = typeof tagsRaw === "string" ? tagsRaw.split(",") : tags;
-  const isValidTags = standaloneTags.every(
-    (tag) => /^\^?[\w-]+(?:\/[\w-]+)*$/.test(tag)
-  );
+  const isValidTags = standaloneTags.every(isValidTag);
   const tagsVerdict = isValidTags ? "" : "The tags you have chosen are not valid. Please write the individual tags as strings, separated by a comma, without trailing spaces or commas.";
   return [fdowVerdict, tagsVerdict];
 }
 function validateStoredSettingsValue(rawValue) {
-  if (typeof rawValue !== "string" || !rawValue.trim()) return ["", ""];
+  if (typeof rawValue !== "string" || !rawValue.trim()) return null;
   const invalidJsonVerdict = "Calendar Pro Settings must be a valid JSON object (managed automatically by the plugin).";
   let parsed;
   try {
     parsed = JSON.parse(rawValue);
   } catch {
-    return [invalidJsonVerdict, invalidJsonVerdict];
+    return [invalidJsonVerdict];
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return [invalidJsonVerdict, invalidJsonVerdict];
+    return [invalidJsonVerdict];
   }
-  return validateSettingsValues({ fdow: parsed.fdow, tags: parsed.tags });
+  const verdicts = validateSettingsValues({
+    fdow: parsed.fdow,
+    tags: parsed.tags
+  }).filter(Boolean);
+  return verdicts.length ? verdicts : null;
 }
 
 // anp-10-calendar-pro/lib/utils/markdownCalendar.js
@@ -461,57 +472,58 @@ var MONTH_HEADER_CELLS = [
   "D|E|C"
 ];
 function getMonthYearHeader(monthYear) {
-  const [month, year] = String(monthYear).split("-");
-  const lastTwoDigits = year.toString().slice(-2);
+  const [monthRaw, yearRaw] = String(monthYear ?? "").split("-");
+  const monthNumber = Number.parseInt(monthRaw, 10);
+  const yearNumber = Number.parseInt(yearRaw, 10);
+  const monthCells = MONTH_HEADER_CELLS[monthNumber - 1] ?? "?-?";
+  const lastTwoDigits = Number.isInteger(yearNumber) ? String(Math.abs(yearNumber)).padStart(4, "0").slice(-2) : "??";
   const [firstDigit, secondDigit] = lastTwoDigits;
-  return `|-|${MONTH_HEADER_CELLS[Number.parseInt(month, 10) - 1]}|-|${firstDigit}|${secondDigit}|-|`;
+  return `|-|${monthCells}|-|${firstDigit}|${secondDigit}|-|`;
 }
 function createMonthlyCalendarMarkdown(dailyJots, monthYear, options = {}) {
   const { prefixWeek = "CW" } = options;
   const fdow = options.fdow ?? (options.weekStartsOnMonday ? 1 : 7);
   const fdowJs = fdow % 7;
-  const [month, year] = parseMonthYear(monthYear);
-  const today = /* @__PURE__ */ new Date(`${month} 1, ${year}`);
-  const dayOfWeek = (today.getDay() - fdowJs + 7) % 7;
-  const totalDays = new Date(year, today.getMonth() + 1, 0).getDate();
-  const daysToPrint = Array.from(" ".repeat(dayOfWeek)).concat(
-    Array.from({ length: totalDays }, (_unused, i) => `${i + 1}`)
-  );
-  let currentWeek;
-  if (dayOfWeek > 0) {
-    const lastDayPrevWeek = new Date(year, today.getMonth(), 1 - dayOfWeek);
-    currentWeek = getWeekNumberForFdow(lastDayPrevWeek, fdow);
-  } else {
-    currentWeek = getWeekNumberForFdow(today, fdow);
-  }
-  const reducer = (content, day, index) => {
-    let newContent = content;
-    if (index % 7 === 0) {
-      newContent += `|${prefixWeek}${currentWeek}`;
-      if (day !== " ") {
-        const nextWeekDate = new Date(
-          year,
-          today.getMonth(),
-          Number.parseInt(day, 10) + 7
-        );
-        currentWeek = getWeekNumberForFdow(nextWeekDate, fdow);
-      }
-    }
-    const dayCell = dailyJots && dailyJots.has(day) ? `[${day}](https://www.amplenote.com/notes/${dailyJots.get(day).uuid})` : day;
-    newContent += "|" + dayCell;
-    if ((index + 1) % 7 === 0) {
-      newContent += "|\n";
-    }
-    return newContent;
-  };
+  const [monthRaw, yearRaw] = String(monthYear ?? "").split("-");
+  const monthNumber = Number.parseInt(monthRaw, 10);
+  const year = Number.parseInt(yearRaw, 10);
+  const monthIndex = monthNumber - 1;
   const monFirst = ["M", "T", "W", "T", "F", "S", "S"];
   const shift = (fdow + 6) % 7;
   const weekDays = monFirst.slice(shift).concat(monFirst.slice(0, shift));
-  const initialValue = `${getMonthYearHeader(monthYear)}
+  const header = `${getMonthYearHeader(monthYear)}
 |-|-|-|-|-|-|-|-|-|
 |${prefixWeek}#|${weekDays.join("|")}|
 `;
-  return daysToPrint.reduce(reducer, initialValue);
+  if (!Number.isInteger(monthIndex) || monthIndex < 0 || monthIndex > 11 || !Number.isInteger(year)) {
+    return header;
+  }
+  const firstOfMonth = new Date(year, monthIndex, 1);
+  const dayOfWeek = (firstOfMonth.getDay() - fdowJs + 7) % 7;
+  const totalDays = new Date(year, monthIndex + 1, 0).getDate();
+  const rowCount = Math.ceil((dayOfWeek + totalDays) / 7);
+  let table = header;
+  for (let row = 0; row < rowCount; row++) {
+    const rowStart = new Date(
+      year,
+      monthIndex,
+      1 - dayOfWeek + row * 7
+    );
+    const { week } = getWeekInfo(rowStart, fdow);
+    table += `|${prefixWeek}${week}`;
+    for (let column = 0; column < 7; column++) {
+      const dayNumber = row * 7 + column - dayOfWeek + 1;
+      if (dayNumber < 1 || dayNumber > totalDays) {
+        table += "| ";
+        continue;
+      }
+      const day = String(dayNumber);
+      const jot = dailyJots?.get(day);
+      table += "|" + (jot ? `[${day}](https://www.amplenote.com/notes/${jot.uuid})` : day);
+    }
+    table += "|\n";
+  }
+  return table;
 }
 
 // anp-10-calendar-pro/lib/calendarState.js
@@ -525,7 +537,10 @@ var calendarState = {
   lastRefreshedAt: null,
   /** Settings signature the cached data was fetched/seeded with. */
   cacheSignature: "",
-  /** Year whose weekly/monthly jots were fetched (daily jots cover all years). */
+  /**
+   * Fetch metadata year. All jot arrays cover all years; this is kept for
+   * seed/no-op metadata only.
+   */
   fetchedYear: null
 };
 var dailyIndex = /* @__PURE__ */ new Map();
@@ -623,9 +638,30 @@ function getCachedMonthlyJot(date) {
 var SETTINGS_REPORT = {
   TAGS: "changed",
   FDOW: "configured",
+  UPDATED: "updated",
   SAME: "unchanged",
   NONE: "canceled"
 };
+var ENRICH_CONCURRENCY = 8;
+function isLocalUuid(uuid) {
+  return String(uuid ?? "").startsWith("local-");
+}
+async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(Math.max(limit, 1), items.length) },
+    async () => {
+      for (; ; ) {
+        const index = nextIndex++;
+        if (index >= items.length) return;
+        results[index] = await fn(items[index], index);
+      }
+    }
+  );
+  await Promise.all(workers);
+  return results;
+}
 async function alertSafely(app, message) {
   if (typeof app?.alert !== "function") return;
   try {
@@ -680,6 +716,7 @@ async function saveSettings(app, partial = {}) {
   const next = normalizeSettings({ ...current, ...effectivePartial });
   const raw = readStoredSettingsObject(app);
   const stored = {
+    ...raw,
     fdow: next.fdow,
     tags: next.tags,
     highlightWeekends: next.highlightWeekends,
@@ -687,13 +724,6 @@ async function saveSettings(app, partial = {}) {
     showTaskIndicators: next.showTaskIndicators,
     themeIndex: next.themeIndex
   };
-  for (const field of [
-    "monthlyNoteUUID",
-    "quarterlyNoteUUID",
-    "yearlyNoteUUID"
-  ]) {
-    if (raw[field]) stored[field] = raw[field];
-  }
   return writeStoredSettingsObject(app, stored);
 }
 function buildSettingsPromptInputs(current) {
@@ -750,7 +780,16 @@ async function promptSettings(app) {
     showTaskIndicators,
     themeIndex: current.themeIndex
   });
-  const status = next.tagsString !== current.tagsString ? SETTINGS_REPORT.TAGS : next.fdow !== current.fdow ? SETTINGS_REPORT.FDOW : SETTINGS_REPORT.SAME;
+  const invalidTags = next.tags.filter((tag) => !isValidTag(tag));
+  if (invalidTags.length) {
+    await alertSafely(
+      app,
+      `Calendar Pro: these tags are not valid and were not saved: ${invalidTags.join(", ")}. Tags must be comma-separated strings without spaces or trailing commas.`
+    );
+    return { status: SETTINGS_REPORT.NONE, settings: current };
+  }
+  const togglesChanged = next.highlightWeekends !== current.highlightWeekends || next.showWordCountDots !== current.showWordCountDots || next.showTaskIndicators !== current.showTaskIndicators;
+  const status = next.tagsString !== current.tagsString ? SETTINGS_REPORT.TAGS : next.fdow !== current.fdow ? SETTINGS_REPORT.FDOW : togglesChanged ? SETTINGS_REPORT.UPDATED : SETTINGS_REPORT.SAME;
   await saveSettings(app, next);
   return { status, settings: next };
 }
@@ -771,34 +810,35 @@ async function fetchNotesForTags(app, tags, query) {
   return dedupeByUuid(perTag.flat());
 }
 async function checkForTasks(app, notes) {
-  return Promise.all(
-    notes.map(async (note) => {
-      try {
-        const taskList = await app.getNoteTasks(note, { includeDone: true }) ?? [];
-        const openTaskCount = taskList.filter(
-          (task) => !task.completedAt && !task.dismissedAt
-        ).length;
-        const totalTaskCount = taskList.length;
-        const hasTasks = totalTaskCount === 0 ? HAS_TASKS.NONE : openTaskCount > 0 ? HAS_TASKS.SOME : HAS_TASKS.DONE;
-        return { ...note, hasTasks, openTaskCount, totalTaskCount };
-      } catch (error) {
-        console.warn(
-          `Calendar Pro: could not read tasks for note ${note?.uuid ?? "(unknown)"}; treating as no tasks.`,
-          error
-        );
-        return {
-          ...note,
-          hasTasks: HAS_TASKS.NONE,
-          openTaskCount: 0,
-          totalTaskCount: 0
-        };
-      }
-    })
-  );
+  return mapWithConcurrency(notes, ENRICH_CONCURRENCY, async (note) => {
+    try {
+      const taskList = await app.getNoteTasks(note, { includeDone: true }) ?? [];
+      const activeTasks = taskList.filter((task) => !task.dismissedAt);
+      const openTaskCount = activeTasks.filter(
+        (task) => !task.completedAt
+      ).length;
+      const totalTaskCount = activeTasks.length;
+      const hasTasks = totalTaskCount === 0 ? HAS_TASKS.NONE : openTaskCount > 0 ? HAS_TASKS.SOME : HAS_TASKS.DONE;
+      return { ...note, hasTasks, openTaskCount, totalTaskCount };
+    } catch (error) {
+      console.warn(
+        `Calendar Pro: could not read tasks for note ${note?.uuid ?? "(unknown)"}; treating as no tasks.`,
+        error
+      );
+      return {
+        ...note,
+        hasTasks: HAS_TASKS.NONE,
+        openTaskCount: 0,
+        totalTaskCount: 0
+      };
+    }
+  });
 }
 async function attachWordCounts(app, dailyJots) {
-  return Promise.all(
-    dailyJots.map(async (jot) => {
+  return mapWithConcurrency(
+    dailyJots,
+    ENRICH_CONCURRENCY,
+    async (jot) => {
       if (!jot?.uuid) return { ...jot, wordCount: 0 };
       try {
         const content = await app.getNoteContent({ uuid: jot.uuid });
@@ -810,7 +850,7 @@ async function attachWordCounts(app, dailyJots) {
         );
         return { ...jot, wordCount: 0 };
       }
-    })
+    }
   );
 }
 function getEmbedCacheSignature(settings) {
@@ -821,24 +861,20 @@ function getEmbedCacheSignature(settings) {
   ].join("|");
 }
 async function fetchEmbedJots(app, settings, year) {
-  const [dailyNotes, weekNotes, monthNotes] = await Promise.all([
-    fetchNotesForTags(app, settings.tags),
-    fetchNotesForTags(app, settings.tags, `Week of ${year}`),
-    fetchNotesForTags(app, settings.tags, `Month of ${year}`)
-  ]);
-  const enrichTasks = settings.showTaskIndicators ? (notes) => checkForTasks(app, notes) : async (notes) => notes;
-  const dailyParsed = getNotesWithDates(dailyNotes);
+  const notes = await fetchNotesForTags(app, settings.tags);
+  const enrichTasks = settings.showTaskIndicators ? (list) => checkForTasks(app, list) : async (list) => list;
+  const dailyParsed = getNotesWithDates(notes);
   const dailyTasksPromise = enrichTasks(dailyParsed);
   const dailyCountsPromise = settings.showWordCountDots ? attachWordCounts(app, dailyParsed) : null;
   const [dailyWithTasks, weekly, monthly] = await Promise.all([
     dailyTasksPromise,
-    enrichTasks(getNotesWithWeeks(weekNotes)),
-    enrichTasks(getNotesWithMonths(monthNotes))
+    enrichTasks(getNotesWithWeeks(notes)),
+    enrichTasks(getNotesWithMonths(notes))
   ]);
   const dailyCounts = dailyCountsPromise ? await dailyCountsPromise : null;
   const jots = dailyCounts ? dailyWithTasks.map((jot, i) => ({
     ...jot,
-    wordCount: dailyCounts[i].wordCount || 0
+    wordCount: dailyCounts[i]?.wordCount || 0
   })) : dailyWithTasks;
   const refreshedAt = Date.now();
   const signature = getEmbedCacheSignature(settings);
@@ -859,16 +895,22 @@ async function fetchEmbedJots(app, settings, year) {
     year
   };
 }
-async function fetchDailyJotsForMonth(app, monthYear, tags) {
-  const [monthName, year] = parseMonthYear(monthYear);
-  const notes = await fetchNotesForTags(app, tags, `${monthName} ${year}`);
-  const map = /* @__PURE__ */ new Map();
+async function fetchDailyJotMapsForMonths(app, tags, monthYears) {
+  const maps = /* @__PURE__ */ new Map();
+  for (const key of monthYears) maps.set(key, /* @__PURE__ */ new Map());
+  if (!maps.size) return maps;
+  const notes = await fetchNotesForTags(app, tags);
   getNotesWithDates(notes).forEach((jot) => {
-    if (jot.month === monthName && Number(jot.year) === year && !map.has(jot.day)) {
-      map.set(jot.day, jot);
-    }
+    const monthNumber = MONTH_NAMES.indexOf(jot.month) + 1;
+    const map = maps.get(`${monthNumber}-${jot.year}`);
+    if (!map || map.has(jot.day)) return;
+    map.set(jot.day, jot);
   });
-  return map;
+  return maps;
+}
+async function fetchDailyJotsForMonth(app, monthYear, tags) {
+  const maps = await fetchDailyJotMapsForMonths(app, tags, [monthYear]);
+  return maps.get(monthYear) ?? /* @__PURE__ */ new Map();
 }
 async function confirmCreateNote(app, noteName, tags = []) {
   if (typeof app?.prompt !== "function") return true;
@@ -896,7 +938,7 @@ async function confirmCreateNote(app, noteName, tags = []) {
   }
   if (result === null || result === void 0) return false;
   const confirmed = Array.isArray(result) ? result[0] : result;
-  return confirmed !== false;
+  return confirmed === true;
 }
 async function openOrCreateNote(app, { existingUuid, noteName, tags }) {
   if (existingUuid) {
@@ -907,23 +949,98 @@ async function openOrCreateNote(app, { existingUuid, noteName, tags }) {
     return { created: false, cancelled: true };
   }
   const uuid = await app.createNote(noteName, tags);
+  if (!uuid) {
+    console.error(
+      `Calendar Pro: createNote returned no UUID for "${noteName}".`
+    );
+    return { created: false, cancelled: true };
+  }
   await app.navigate(`https://www.amplenote.com/notes/${uuid}`);
-  return { uuid, created: true, cancelled: false };
+  return {
+    uuid,
+    created: true,
+    cancelled: false,
+    localUuid: isLocalUuid(uuid)
+  };
 }
 var REPORT_UUID_FIELDS = {
   monthly: "monthlyNoteUUID",
   quarterly: "quarterlyNoteUUID",
   yearly: "yearlyNoteUUID"
 };
+function readReportNoteUUIDs(app) {
+  const raw = app?.settings?.[SETTING_KEYS.REPORT_NOTES];
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch (error) {
+    console.warn(
+      "Calendar Pro: report-note UUID setting is invalid; resolving by name.",
+      error
+    );
+    return {};
+  }
+}
+async function writeReportNoteUUIDs(app, uuids) {
+  await app.setSetting(SETTING_KEYS.REPORT_NOTES, JSON.stringify(uuids));
+  return uuids;
+}
+async function writeReportNoteUUID(app, field, uuid) {
+  const current = readReportNoteUUIDs(app);
+  return writeReportNoteUUIDs(app, { ...current, [field]: uuid });
+}
+async function clearReportNoteUUID(app, kind) {
+  const field = REPORT_UUID_FIELDS[kind];
+  const current = readReportNoteUUIDs(app);
+  if (!(field in current)) return;
+  delete current[field];
+  await writeReportNoteUUIDs(app, current);
+}
+async function findReportNote(app, kind) {
+  if (typeof app?.filterNotes !== "function") return null;
+  const name = CALENDAR_REPORT_NOTE_NAME[kind];
+  try {
+    const notes = await app.filterNotes({
+      tag: CALENDAR_REPORT_TAGS[0],
+      query: name
+    });
+    return (notes ?? []).find(
+      (note) => note?.name === name && note?.uuid && !isLocalUuid(note.uuid)
+    ) ?? null;
+  } catch (error) {
+    console.warn(
+      `Calendar Pro: could not resolve the ${kind} report note by name:`,
+      error
+    );
+    return null;
+  }
+}
 async function getOrCreateReportNote(app, kind) {
   const field = REPORT_UUID_FIELDS[kind];
-  const existingUUID = readStoredSettingsObject(app)[field];
-  if (existingUUID) return existingUUID;
+  const storedUUID = readReportNoteUUIDs(app)[field];
+  if (storedUUID && !isLocalUuid(storedUUID)) return storedUUID;
+  const legacyUUID = readStoredSettingsObject(app)[field];
+  if (legacyUUID && !isLocalUuid(legacyUUID)) {
+    await writeReportNoteUUID(app, field, legacyUUID);
+    return legacyUUID;
+  }
+  const resolved = await findReportNote(app, kind);
+  if (resolved) {
+    await writeReportNoteUUID(app, field, resolved.uuid);
+    return resolved.uuid;
+  }
   const newUUID = await app.createNote(CALENDAR_REPORT_NOTE_NAME[kind], [
     ...CALENDAR_REPORT_TAGS
   ]);
-  const stored = { ...readStoredSettingsObject(app), [field]: newUUID };
-  await writeStoredSettingsObject(app, stored);
+  if (!newUUID) {
+    throw new Error(
+      `Calendar Pro: could not create the ${kind} report note.`
+    );
+  }
+  if (!isLocalUuid(newUUID)) {
+    await writeReportNoteUUID(app, field, newUUID);
+  }
   return newUUID;
 }
 var MONTH_SELECT_OPTIONS = MONTH_NAMES.map((label, i) => ({
@@ -955,7 +1072,7 @@ function sanitizeCssColor(value) {
 function themeRootCss(theme) {
   return Object.entries(theme.vars).filter(([name]) => /^--cal-[a-z0-9-]+$/.test(name)).map(([name, value]) => `      ${name}: ${sanitizeCssColor(value)};`).join("\n");
 }
-function buildConfigJson(settings, theme) {
+function buildConfigJson(settings, theme, cacheKey) {
   return scriptSafeJson({
     fdow: settings.fdow,
     fdowJs: settings.fdow % 7,
@@ -963,21 +1080,24 @@ function buildConfigJson(settings, theme) {
     highlightWeekends: settings.highlightWeekends,
     showWordCountDots: settings.showWordCountDots,
     showTaskIndicators: settings.showTaskIndicators,
-    themeName: theme.name
+    themeName: theme.name,
+    cacheKey: cacheKey || "calendarPro.cache.v2"
   });
 }
 function sharedCss(theme) {
   return `
     :root {
 ${themeRootCss(theme)}
+      color-scheme: ${theme.mode === "dark" ? "dark" : "light"};
       --cal-hover: color-mix(in srgb, var(--cal-accent) 14%, var(--cal-surface));
       --cal-ring: color-mix(in srgb, var(--cal-accent) 45%, transparent);
     }
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; overflow-y: auto; }
+    html { scroll-behavior: smooth; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--cal-border) transparent; }
     body {
       margin: 0;
       min-height: 100vh;
+      min-height: 100dvh;
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       color: var(--cal-text);
@@ -987,6 +1107,14 @@ ${themeRootCss(theme)}
       -webkit-font-smoothing: antialiased;
       transition: background-color 0.2s ease, color 0.2s ease;
     }
+    /* Themed root/page scrollbar: the full-year view scrolls on the root
+       element (peek scrolls inside .peek-shell, which has its own rules
+       below), so without this the year view shows the wide default OS
+       scrollbar, which clashes with the theme \u2014 worst on dark themes. */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--cal-border); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--cal-muted); }
     button { font: inherit; }
     button:focus-visible, .yr-day:focus-visible, .yr-week:focus-visible, .yr-month-head:focus-visible {
       outline: 2px solid var(--cal-accent); outline-offset: 2px;
@@ -1407,19 +1535,32 @@ var COMMON_EMBED_JS = `
 
     var MS_PER_WEEK = 7 * 24 * 60 * 60 * 1000;
 
-    function getWeekCount(date) {
-      var mondayStart = CFG.fdow !== 7;
-      var target = new Date(date.getTime());
-      var dayNr = mondayStart ? (target.getDay() === 0 ? 7 : target.getDay()) : target.getDay();
-      target.setDate(target.getDate() - dayNr + 4);
-      var yearStart = new Date(target.getFullYear(), 0, 4);
-      var yearStartDayNr = mondayStart ? (yearStart.getDay() === 0 ? 7 : yearStart.getDay()) : yearStart.getDay();
-      yearStart.setDate(yearStart.getDate() - yearStartDayNr + 4);
-      var weekNumber = Math.floor((target - yearStart) / MS_PER_WEEK) + 1;
-      if (weekNumber === 53 && new Date(target.getFullYear(), 11, 31).getDay() < 4) return 1;
-      if (weekNumber === 0) return getWeekCount(new Date(target.getFullYear() - 1, 11, 31));
-      return weekNumber;
+    /* Generic week info (week + week-year) for any first day of week.
+       Mirrors getWeekInfo() in lib/utils/dateUtils.js; keep the two in sync
+       (the test suite cross-checks them). */
+    function getWeekInfo(date) {
+      var startDow = CFG.fdow % 7; /* 1..7 -> 1..6,0 */
+      var start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      var offset = (start.getDay() - startDow + 7) % 7;
+      start.setDate(start.getDate() - offset);
+      var pivot = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 3);
+      var weekYear = pivot.getFullYear();
+      var jan4 = new Date(weekYear, 0, 4);
+      var jan4Offset = (jan4.getDay() - startDow + 7) % 7;
+      var week1Start = new Date(weekYear, 0, 4 - jan4Offset);
+      return {
+        week: Math.round((start - week1Start) / MS_PER_WEEK) + 1,
+        weekYear: weekYear
+      };
     }
+
+    function getWeekCount(date) {
+      return getWeekInfo(date).week;
+    }
+
+    /* Exposed for the Jest cross-checks against the server-side helpers. */
+    window.__calGetWeekInfo = getWeekInfo;
+    window.__calGetWeekCount = getWeekCount;
 
     function wordBucket(wordCount, maxWordCount) {
       var count = Number(wordCount) || 0;
@@ -1431,6 +1572,9 @@ var COMMON_EMBED_JS = `
       if (ratio <= 0.75) return 3;
       return 4;
     }
+
+    /* Exposed for the Jest cross-check against getWordCountBucket(). */
+    window.__calWordBucket = wordBucket;
 
     function appendWordDot(container, wordCount, maxWordCount) {
       if (!CFG.showWordCountDots) return;
@@ -1466,6 +1610,9 @@ var COMMON_EMBED_JS = `
 
     function applySettings(settings) {
       if (!settings) return;
+      /* tagsString drives the cache signature, so it must be updated or a
+         tag-only change would keep serving the old cached jots. */
+      CFG.tagsString = settings.tagsString || "";
       CFG.fdow = settings.fdow;
       CFG.fdowJs = settings.fdow % 7;
       CFG.highlightWeekends = settings.highlightWeekends;
@@ -1515,19 +1662,23 @@ var COMMON_EMBED_JS = `
     }
 
     /* ---------- browser cache (localStorage; jot metadata only) ----------
-       Shape: { version, signature, refreshedAt, maxWordCount,
-                daily: [...all years...],
-                years: { "2026": { weekly: [...], monthly: [...] } } }
-       The host is seeded from this cache on open; only the Refresh button
-       (or a signature/year miss) runs a real fetch and rewrites it. */
-    var CAL_CACHE_KEY = "calendarPro.cache.v1";
+       Shape: { version: 2, signature, refreshedAt, maxWordCount,
+                daily: [...all years...], weekly: [...], monthly: [...] }
+       Data is all-years, so month/year navigation never needs a fetch. The
+       host is seeded from this cache on open; only the Refresh button (or a
+       signature miss) runs a real fetch and rewrites it. Temporary "local-"
+       UUIDs (which change after sync) are never stored. */
+    var CAL_CACHE_KEY = CFG.cacheKey || "calendarPro.cache.v2";
+    var CAL_CACHE_VERSION = 2;
     var calCacheMemoryFallback = null;
-    var calHostDataYear = null;
     var calHostDataSignature = null;
 
     function calCacheSignature() {
       return (CFG.tagsString || "") + "|" + (CFG.showWordCountDots ? "1" : "0") + "|" + (CFG.showTaskIndicators ? "1" : "0");
     }
+
+    /* Exposed for the Jest cross-check against getEmbedCacheSignature(). */
+    window.__calCacheSignature = calCacheSignature;
 
     function calCacheRead() {
       try {
@@ -1556,28 +1707,31 @@ var COMMON_EMBED_JS = `
       try { window.sessionStorage.setItem(CAL_CACHE_KEY, raw); } catch (e) { /* memory fallback already set */ }
     }
 
-    function calCacheYearData(cache, year) {
-      return cache && cache.years ? cache.years[String(year)] : null;
+    function calSanitizeJotList(list) {
+      if (!Array.isArray(list)) return [];
+      return list.filter(function (jot) {
+        return jot && typeof jot === "object"
+          && typeof jot.uuid === "string" && jot.uuid.length > 0
+          && jot.uuid.indexOf("local-") !== 0;
+      });
     }
 
-    function calCacheIsValid(cache, year) {
-      return !!(cache && cache.version === 1 && Array.isArray(cache.daily)
-        && cache.signature === calCacheSignature() && calCacheYearData(cache, year));
+    function calCacheIsValid(cache) {
+      return !!(cache && cache.version === CAL_CACHE_VERSION
+        && Array.isArray(cache.daily)
+        && Array.isArray(cache.weekly)
+        && Array.isArray(cache.monthly)
+        && cache.signature === calCacheSignature());
     }
 
     function calCacheMergeSnapshot(snapshot) {
       var cache = calCacheRead();
-      if (!cache || cache.version !== 1) {
-        cache = { version: 1, signature: calCacheSignature(), daily: [], years: {}, refreshedAt: null, maxWordCount: 0 };
+      if (!cache || cache.version !== CAL_CACHE_VERSION) {
+        cache = { version: CAL_CACHE_VERSION, signature: calCacheSignature(), daily: [], weekly: [], monthly: [], refreshedAt: null, maxWordCount: 0 };
       }
-      if (!cache.years) cache.years = {};
-      if (Array.isArray(snapshot.jots)) cache.daily = snapshot.jots;
-      if (snapshot.year !== null && snapshot.year !== undefined) {
-        cache.years[String(snapshot.year)] = {
-          weekly: Array.isArray(snapshot.weekJots) ? snapshot.weekJots : [],
-          monthly: Array.isArray(snapshot.monthJots) ? snapshot.monthJots : []
-        };
-      }
+      if (Array.isArray(snapshot.jots)) cache.daily = calSanitizeJotList(snapshot.jots);
+      if (Array.isArray(snapshot.weekJots)) cache.weekly = calSanitizeJotList(snapshot.weekJots);
+      if (Array.isArray(snapshot.monthJots)) cache.monthly = calSanitizeJotList(snapshot.monthJots);
       cache.signature = snapshot.signature || calCacheSignature();
       cache.maxWordCount = snapshot.maxWordCount || 0;
       if (snapshot.refreshedAt) cache.refreshedAt = snapshot.refreshedAt;
@@ -1585,16 +1739,15 @@ var COMMON_EMBED_JS = `
       return cache;
     }
 
-    function calCacheSeedPayload(cache, year) {
-      var yearData = calCacheYearData(cache, year) || { weekly: [], monthly: [] };
+    function calCacheSeedPayload(cache) {
       return {
-        jots: cache.daily,
-        weekJots: yearData.weekly,
-        monthJots: yearData.monthly,
+        jots: calSanitizeJotList(cache.daily),
+        weekJots: calSanitizeJotList(cache.weekly),
+        monthJots: calSanitizeJotList(cache.monthly),
         maxWordCount: cache.maxWordCount || 0,
         refreshedAt: cache.refreshedAt || null,
         signature: cache.signature,
-        year: Number(year)
+        year: new Date().getFullYear()
       };
     }
 
@@ -1638,30 +1791,19 @@ var COMMON_EMBED_JS = `
       return cache;
     }
 
-    /* Ensures the host holds data for the given year: seeds it from the browser
-       cache when valid (no Amplenote fetch), otherwise fetches once and
-       stores the fresh snapshot back into the cache. forceRefresh always
-       fetches. Resolves with the cache object (possibly null). */
-    function ensureCalendarData(year, forceRefresh) {
-      var cache = calCacheRead();
-      if (!forceRefresh && calCacheIsValid(cache, year)) {
-        updateCacheNote(cache.refreshedAt, false);
-        if (calHostDataYear === year && calHostDataSignature === cache.signature) {
-          return Promise.resolve(cache);
-        }
-        return window.callAmplenotePlugin("seed-cache", calCacheSeedPayload(cache, year)).then(function () {
-          calHostDataYear = year;
-          calHostDataSignature = cache.signature;
-          return cache;
-        }, function () { return cache; });
-      }
-      updateCacheNote(cache && cache.refreshedAt, true);
+    /* Ensures the host holds data: seeds it from the browser cache when valid
+       (no Amplenote fetch), otherwise fetches once and stores the fresh
+       snapshot back into the cache. Data is all-years, so "year" is only
+       passed through to the fetch call. forceRefresh always fetches.
+       Resolves with the cache object (possibly null). */
+    function fetchAndMergeCalendarData(year) {
+      var currentCache = calCacheRead();
+      updateCacheNote(currentCache && currentCache.refreshedAt, true);
       return window.callAmplenotePlugin("fetch", String(year) + "-01-01")
         .then(function () { return window.callAmplenotePlugin("cache-snapshot"); })
         .then(function (snapshot) {
           if (snapshot && Array.isArray(snapshot.jots)) calCacheMergeSnapshot(snapshot);
           var next = calCacheRead();
-          calHostDataYear = year;
           calHostDataSignature = calCacheSignature();
           updateCacheNote(next && next.refreshedAt, false);
           return next;
@@ -1671,6 +1813,26 @@ var COMMON_EMBED_JS = `
           updateCacheNote(current && current.refreshedAt, false);
           return current;
         });
+    }
+
+    function ensureCalendarData(year, forceRefresh) {
+      var cache = calCacheRead();
+      if (!forceRefresh && calCacheIsValid(cache)) {
+        updateCacheNote(cache.refreshedAt, false);
+        if (calHostDataSignature === cache.signature) {
+          return Promise.resolve(cache);
+        }
+        return window.callAmplenotePlugin("seed-cache", calCacheSeedPayload(cache)).then(function (result) {
+          /* The host rejects seeds whose signature does not match its current
+             settings (e.g. settings changed in another tab); fetch instead. */
+          if (result && (result.rejected === true || (result.applied === false && result.signature !== cache.signature))) {
+            return fetchAndMergeCalendarData(year);
+          }
+          calHostDataSignature = cache.signature;
+          return cache;
+        }, function () { return fetchAndMergeCalendarData(year); });
+      }
+      return fetchAndMergeCalendarData(year);
     }
 
     /* After a note is created from a click, fold the host's appended jot
@@ -1759,7 +1921,7 @@ var COMMON_EMBED_JS = `
       });
     }
 `;
-function buildPeekHtml({ settings, theme }) {
+function buildPeekHtml({ settings, theme, cacheKey }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1822,37 +1984,49 @@ function buildPeekHtml({ settings, theme }) {
     </div>
   </main>
   <script>
-    window.__CAL_CFG__ = ${buildConfigJson(settings, theme)};
+    window.__CAL_CFG__ = ${buildConfigJson(settings, theme, cacheKey)};
     window.__CAL_MONTH_NAMES__ = ${scriptSafeJson(MONTH_NAMES)};
 ${COMMON_EMBED_JS}
     var fpInstance = null;
 
-    function _loadLibrary(url) {
+    var LOAD_TIMEOUT_MS = 8000;
+
+    function _loadAsset(el, url, label) {
       return new Promise(function (resolve) {
-        var script = document.createElement("script");
-        script.setAttribute("type", "text/javascript");
-        script.setAttribute("src", url);
-        script.addEventListener("load", function () { resolve(true); });
-        script.addEventListener("error", function () {
-          console.warn("Calendar Pro: failed to load script", url);
+        var settled = false;
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          console.warn("Calendar Pro: timed out loading " + label, url);
           resolve(false);
+        }, LOAD_TIMEOUT_MS);
+        function finish(ok) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(ok);
+        }
+        el.addEventListener("load", function () { finish(true); });
+        el.addEventListener("error", function () {
+          console.warn("Calendar Pro: failed to load " + label, url);
+          finish(false);
         });
-        document.head.prepend(script);
+        document.head.prepend(el);
       });
     }
 
+    function _loadLibrary(url) {
+      var script = document.createElement("script");
+      script.setAttribute("type", "text/javascript");
+      script.setAttribute("src", url);
+      return _loadAsset(script, url, "script");
+    }
+
     function _loadStyles(url) {
-      return new Promise(function (resolve) {
-        var sheet = document.createElement("link");
-        sheet.setAttribute("rel", "stylesheet");
-        sheet.setAttribute("href", url);
-        sheet.addEventListener("load", function () { resolve(true); });
-        sheet.addEventListener("error", function () {
-          console.warn("Calendar Pro: failed to load stylesheet", url);
-          resolve(false);
-        });
-        document.head.prepend(sheet);
-      });
+      var sheet = document.createElement("link");
+      sheet.setAttribute("rel", "stylesheet");
+      sheet.setAttribute("href", url);
+      return _loadAsset(sheet, url, "stylesheet");
     }
 
     function handleSettings(fpInst) {
@@ -1904,11 +2078,17 @@ ${COMMON_EMBED_JS}
       renderMonthPicker();
       document.getElementById("monthPicker").hidden = false;
       document.getElementById("monthTitleBtn").setAttribute("aria-expanded", "true");
+      // Move focus into the panel so Escape/arrow keys work immediately.
+      var active = document.querySelector(".month-cell.is-active") || document.querySelector(".month-cell");
+      if (active) active.focus();
     }
 
     function closeMonthPicker() {
-      document.getElementById("monthPicker").hidden = true;
+      var picker = document.getElementById("monthPicker");
+      var hadFocus = picker.contains(document.activeElement);
+      picker.hidden = true;
       document.getElementById("monthTitleBtn").setAttribute("aria-expanded", "false");
+      if (hadFocus) document.getElementById("monthTitleBtn").focus();
     }
 
     function wirePeekChrome() {
@@ -2012,11 +2192,16 @@ ${COMMON_EMBED_JS}
     }
 
     function drawWeeklyNotes(fpInst) {
-      var currentDate = new Date(fpInst.currentYear, fpInst.currentMonth);
+      /* Pass the actual row date (not the first of the month) so the host can
+         derive the correct week + week-year, including boundary weeks that
+         belong to the previous/next year. */
+      var firstOfMonth = new Date(fpInst.currentYear, fpInst.currentMonth, 1);
+      var offset = (firstOfMonth.getDay() - CFG.fdowJs + 7) % 7;
       var weeks = document.querySelectorAll(".flatpickr-weeks .flatpickr-day");
-      weeks.forEach(function (element) {
-        var weekNumber = element.textContent;
-        window.callAmplenotePlugin("draw-week", currentDate, false, weekNumber).then(function (drawResult) {
+      weeks.forEach(function (element, row) {
+        var rowDate = new Date(fpInst.currentYear, fpInst.currentMonth, 1 - offset + row * 7);
+        var weekNumber = String(getWeekInfo(rowDate).week);
+        window.callAmplenotePlugin("draw-week", rowDate, false, weekNumber).then(function (drawResult) {
           if (drawResult && drawResult[0]) {
             if (CFG.showTaskIndicators && drawResult[1] && drawResult[1] !== "none") element.append(getTaskDot(drawResult[1]));
             if (CFG.showTaskIndicators) element.setAttribute("title", "Week " + weekNumber + NEWLINE + taskTooltipLine(drawResult[1], drawResult[2], drawResult[3]));
@@ -2025,7 +2210,7 @@ ${COMMON_EMBED_JS}
           }
         });
         element.addEventListener("click", function () {
-          window.callAmplenotePlugin("navigate-week", currentDate, false, weekNumber).then(function (result) {
+          window.callAmplenotePlugin("navigate-week", rowDate, false, weekNumber).then(function (result) {
             fpInst.selectedDates = [];
             if (result && result.created) {
               syncCacheAfterCreate().then(function () { redrawCalendar(fpInst); });
@@ -2122,7 +2307,7 @@ ${COMMON_EMBED_JS}
 </body>
 </html>`;
 }
-function buildYearHtml({ settings, theme }) {
+function buildYearHtml({ settings, theme, cacheKey }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2159,7 +2344,7 @@ function buildYearHtml({ settings, theme }) {
   </div>
   <div class="year-legend" id="yearLegend"></div>
   <script>
-    window.__CAL_CFG__ = ${buildConfigJson(settings, theme)};
+    window.__CAL_CFG__ = ${buildConfigJson(settings, theme, cacheKey)};
     window.__CAL_MONTH_NAMES__ = ${scriptSafeJson(MONTH_NAMES)};
 ${COMMON_EMBED_JS}
     var displayYear = new Date().getFullYear();
@@ -2243,8 +2428,8 @@ ${COMMON_EMBED_JS}
       }
     }
 
-    function makeActivatable(el) {
-      el.setAttribute("tabindex", "0");
+    function makeActivatable(el, tabIndex) {
+      el.setAttribute("tabindex", tabIndex === undefined ? "0" : String(tabIndex));
       el.setAttribute("role", "button");
       el.addEventListener("keydown", function (event) {
         if (event.key === "Enter" || event.key === " ") {
@@ -2259,13 +2444,16 @@ ${COMMON_EMBED_JS}
       document.getElementById("yearTitle").textContent = String(displayYear);
       var summaryEl = document.getElementById("yearSummary");
       if (summaryEl) {
-        summaryEl.textContent = patch.daily.length + " daily \xB7 " + patch.weekly.length + " weekly \xB7 " + patch.monthly.length + " monthly notes in " + displayYear;
+        var weeklyCount = ((patch && patch.weekly) || []).filter(function (j) { return Number(j.year) === displayYear; }).length;
+        var monthlyCount = ((patch && patch.monthly) || []).filter(function (j) { return Number(j.year) === displayYear; }).length;
+        summaryEl.textContent = ((patch && patch.daily) || []).length + " daily \xB7 " + weeklyCount + " weekly \xB7 " + monthlyCount + " monthly notes in " + displayYear;
       }
       document.querySelector(".theme-caption").textContent = "Theme: " + CFG.themeName;
       var grid = document.getElementById("yearGrid");
       grid.replaceChildren();
       var letters = weekdayLetters();
       var today = new Date();
+      var dayCells = [];
 
       for (var m = 0; m < 12; m++) {
         (function (monthIndex) {
@@ -2322,26 +2510,32 @@ ${COMMON_EMBED_JS}
             var row = document.createElement("div");
             row.setAttribute("class", "yr-row");
             var rowFirstDate = new Date(displayYear, monthIndex, 1 - offset + r * 7);
-            var weekNumber = getWeekCount(rowFirstDate);
+            var weekInfo = getWeekInfo(rowFirstDate);
+            var weekNumber = weekInfo.week;
+            var weekYear = weekInfo.weekYear;
             var weekCell = document.createElement("div");
             weekCell.setAttribute("class", "yr-week");
-            weekCell.setAttribute("title", "Weekly note: Week " + weekNumber + " of " + rowFirstDate.getFullYear());
-            weekCell.setAttribute("aria-label", "Weekly note: Week " + weekNumber + " of " + rowFirstDate.getFullYear());
+            weekCell.setAttribute("title", "Weekly note: Week " + weekNumber + " of " + weekYear);
+            weekCell.setAttribute("aria-label", "Weekly note: Week " + weekNumber + " of " + weekYear);
             weekCell.textContent = "W" + weekNumber;
-            var weekJot = yearIndex.weeklyByWeek[rowFirstDate.getFullYear() + "-" + weekNumber];
+            var weekJot = yearIndex.weeklyByWeek[weekYear + "-" + weekNumber];
             if (weekJot) {
               if (CFG.showTaskIndicators && weekJot.hasTasks && weekJot.hasTasks !== "none") weekCell.append(getTaskDot(weekJot.hasTasks));
               if (CFG.showTaskIndicators) weekCell.setAttribute("title", weekCell.getAttribute("title") + NEWLINE + taskTooltipLine(weekJot.hasTasks, weekJot.openTaskCount, weekJot.totalTaskCount));
             } else {
               weekCell.classList.add("no-jot");
             }
-            (function (wn, wy) {
+            (function (rowDate, wn) {
               makeActivatable(weekCell);
               weekCell.addEventListener("click", function () {
-                window.callAmplenotePlugin("navigate-week", isoDate(wy, 0, 1), false, String(wn))
-                  .then(function (result) { renderYearAfterNavigate(result); });
+                window.callAmplenotePlugin(
+                  "navigate-week",
+                  isoDate(rowDate.getFullYear(), rowDate.getMonth(), rowDate.getDate()),
+                  false,
+                  String(wn)
+                ).then(function (result) { renderYearAfterNavigate(result); });
               });
-            })(weekNumber, rowFirstDate.getFullYear());
+            })(rowFirstDate, weekNumber);
             row.append(weekCell);
 
             for (var c = 0; c < 7; c++) {
@@ -2370,7 +2564,8 @@ ${COMMON_EMBED_JS}
                 dayJot ? (dayJot.totalTaskCount || 0) : 0
               ]);
               (function (cell, dn) {
-                makeActivatable(cell);
+                makeActivatable(cell, "-1");
+                dayCells.push(cell);
                 cell.addEventListener("click", function () {
                   var dateStr = MONTH_NAMES[monthIndex] + " " + dn + ", " + displayYear;
                   window.callAmplenotePlugin("navigate", isoDate(displayYear, monthIndex, dn), false, dateStr)
@@ -2383,6 +2578,31 @@ ${COMMON_EMBED_JS}
           }
           grid.append(section);
         })(m);
+      }
+
+      /* Roving tabindex for day cells: only one day is in the tab order, and
+         arrow keys move focus between days (avoids ~365 tab stops). */
+      if (dayCells.length) {
+        var startCell = dayCells.filter(function (cell) {
+          return cell.classList.contains("today");
+        })[0] || dayCells[0];
+        startCell.setAttribute("tabindex", "0");
+        grid.onkeydown = function (event) {
+          var index = dayCells.indexOf(event.target);
+          if (index < 0) return;
+          var delta = event.key === "ArrowRight" ? 1
+            : event.key === "ArrowLeft" ? -1
+              : event.key === "ArrowDown" ? 7
+                : event.key === "ArrowUp" ? -7
+                  : 0;
+          if (!delta) return;
+          var next = dayCells[index + delta];
+          if (!next) return;
+          event.preventDefault();
+          event.target.setAttribute("tabindex", "-1");
+          next.setAttribute("tabindex", "0");
+          next.focus();
+        };
       }
       renderLegend();
     }
@@ -2421,11 +2641,17 @@ ${COMMON_EMBED_JS}
       renderYearChips();
       document.getElementById("yearPicker").hidden = false;
       document.getElementById("yearTitleBtn").setAttribute("aria-expanded", "true");
+      // Move focus into the panel so Escape works immediately.
+      var selectedChip = document.querySelector(".year-chip.is-selected") || document.querySelector(".year-chip");
+      if (selectedChip) selectedChip.focus();
     }
 
     function closeYearPicker() {
-      document.getElementById("yearPicker").hidden = true;
+      var picker = document.getElementById("yearPicker");
+      var hadFocus = picker.contains(document.activeElement);
+      picker.hidden = true;
       document.getElementById("yearTitleBtn").setAttribute("aria-expanded", "false");
+      if (hadFocus) document.getElementById("yearTitleBtn").focus();
     }
 
     document.getElementById("prevYearBtn").append(getMaterialIcon("chevron_left"), document.createTextNode("Prev"));
@@ -2538,22 +2764,27 @@ function normalizeViewMode(app, args) {
 function renderCalendarEmbed(app, ...args) {
   const settings = loadSettings(app);
   const theme = getTheme(settings.themeIndex);
-  return normalizeViewMode(app, args) === "year" ? buildYearHtml({ settings, theme }) : buildPeekHtml({ settings, theme });
+  const pluginUUID = app?.context?.pluginUUID;
+  const cacheKey = pluginUUID ? `calendarPro.cache.v2:${pluginUUID}` : "calendarPro.cache.v2";
+  return normalizeViewMode(app, args) === "year" ? buildYearHtml({ settings, theme, cacheKey }) : buildPeekHtml({ settings, theme, cacheKey });
 }
 function normalizeEmbedDate(value) {
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value;
   }
-  if (typeof value === "string") {
-    const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (match)
-      return new Date(
-        Number(match[1]),
-        Number(match[2]) - 1,
-        Number(match[3])
-      );
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const parsed = new Date(year, month - 1, day);
+    if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) {
+      return null;
+    }
+    return parsed;
   }
   return null;
 }
@@ -2584,13 +2815,14 @@ async function navigateDaily(app, settings, date) {
     addJot: addDailyJot
   });
 }
-async function navigateWeekly(app, settings, date, weekNumber) {
+async function navigateWeekly(app, settings, date) {
+  const { week, weekYear } = getWeekInfo(date, settings.fdow);
   return openJot(app, settings, {
-    existingUuid: getCachedWeeklyJot(weekNumber, date.getFullYear())?.uuid,
-    noteName: formatWeeklyNoteName(weekNumber, date.getFullYear()),
+    existingUuid: getCachedWeeklyJot(week, weekYear)?.uuid,
+    noteName: formatWeeklyNoteName(week, weekYear),
     makeJot: (uuid) => ({
-      week: String(weekNumber),
-      year: date.getFullYear(),
+      week: String(week),
+      year: weekYear,
       uuid,
       hasTasks: HAS_TASKS.NONE,
       openTaskCount: 0,
@@ -2638,26 +2870,51 @@ function buildCacheSnapshot() {
     year: calendarState.fetchedYear
   };
 }
-function seedCacheFromPayload(payload) {
-  if (!payload || !Array.isArray(payload.jots)) return fetchCounts();
-  const signature = payload.signature || "";
-  const year = payload.year === null || payload.year === void 0 ? null : Number(payload.year);
-  const alreadySeeded = calendarState.cacheSignature === signature && calendarState.fetchedYear === year && calendarState.lastRefreshedAt === (payload.refreshedAt ?? null) && calendarState.jots.length > 0;
-  if (alreadySeeded) return { ...fetchCounts(), applied: false };
+function sanitizeJotArray(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item) => item && typeof item === "object" && typeof item.uuid === "string" && item.uuid.length > 0 && !item.uuid.startsWith("local-")
+  );
+}
+function seedCacheFromPayload(app, payload) {
+  const settings = loadSettings(app);
+  if (!payload || !Array.isArray(payload.jots)) {
+    return { ...fetchCounts(settings), applied: false };
+  }
+  const signature = typeof payload.signature === "string" ? payload.signature : "";
+  const expectedSignature = getEmbedCacheSignature(settings);
+  if (signature !== expectedSignature) {
+    console.warn(
+      "Calendar Pro: ignored a seed-cache payload with a stale settings signature."
+    );
+    return {
+      ...fetchCounts(settings),
+      applied: false,
+      rejected: true,
+      signature: expectedSignature
+    };
+  }
+  const jots = sanitizeJotArray(payload.jots);
+  const weekJots = sanitizeJotArray(payload.weekJots);
+  const monthJots = sanitizeJotArray(payload.monthJots);
+  const year = payload.year === null || payload.year === void 0 || Number.isNaN(Number(payload.year)) ? null : Number(payload.year);
+  const alreadySeeded = calendarState.cacheSignature === signature && calendarState.fetchedYear === year && calendarState.lastRefreshedAt === (payload.refreshedAt ?? null) && calendarState.jots.length === jots.length && calendarState.jots.length > 0;
+  if (alreadySeeded) return { ...fetchCounts(settings), applied: false };
   setFetchedJots(
-    {
-      jots: payload.jots,
-      weekJots: Array.isArray(payload.weekJots) ? payload.weekJots : [],
-      monthJots: Array.isArray(payload.monthJots) ? payload.monthJots : []
-    },
+    { jots, weekJots, monthJots },
     { refreshedAt: payload.refreshedAt ?? null, signature, year }
   );
-  return { ...fetchCounts(), applied: true };
+  return { ...fetchCounts(settings), applied: true };
 }
 function buildYearPatch(year) {
-  const dailyOfYear = (jot) => Number(jot.year) === year;
+  const targetYear = Number(year);
+  const dailyOfYear = (jot) => Number(jot.year) === targetYear;
+  const weeklyNearYear = (jot) => {
+    const jotYear = Number(jot.year);
+    return jotYear === targetYear - 1 || jotYear === targetYear || jotYear === targetYear + 1;
+  };
   return {
-    year,
+    year: targetYear,
     maxWordCount: calendarState.maxWordCount || 0,
     daily: calendarState.jots.filter(dailyOfYear).map((jot) => ({
       day: Number(jot.day),
@@ -2668,7 +2925,7 @@ function buildYearPatch(year) {
       totalTaskCount: jot.totalTaskCount || 0,
       wordCount: jot.wordCount || 0
     })),
-    weekly: calendarState.weekJots.filter(dailyOfYear).map((jot) => ({
+    weekly: calendarState.weekJots.filter(weeklyNearYear).map((jot) => ({
       week: String(jot.week),
       year: Number(jot.year),
       hasTasks: jot.hasTasks,
@@ -2684,12 +2941,17 @@ function buildYearPatch(year) {
     }))
   };
 }
-function embedCallFallback(callType, settings) {
+function embedCallFallback(callType, settings, date) {
   switch (callType) {
     case "fetch":
       return fetchCounts(settings);
     case "seed-cache":
-      return { ...fetchCounts(settings), applied: false };
+      return {
+        ...fetchCounts(settings),
+        applied: false,
+        rejected: true,
+        signature: settings ? getEmbedCacheSignature(settings) : ""
+      };
     case "cache-snapshot":
       return buildCacheSnapshot();
     case "refresh":
@@ -2700,7 +2962,9 @@ function embedCallFallback(callType, settings) {
     case "draw-month":
       return [false, void 0, 0, 0];
     case "draw-year":
-      return buildYearPatch((/* @__PURE__ */ new Date()).getFullYear());
+      return buildYearPatch(
+        date ? date.getFullYear() : (/* @__PURE__ */ new Date()).getFullYear()
+      );
     case "navigate":
     case "navigate-week":
     case "navigate-month":
@@ -2709,7 +2973,7 @@ function embedCallFallback(callType, settings) {
       return null;
   }
 }
-async function handleEmbedCall(app, callType, dateArg, _modifierIgnored, dayName) {
+async function handleEmbedCall(app, callType, dateArg, _modifierIgnored, _weekNumberIgnored) {
   const settings = loadSettings(app);
   const date = normalizeEmbedDate(dateArg);
   try {
@@ -2744,7 +3008,7 @@ async function handleEmbedCall(app, callType, dateArg, _modifierIgnored, dayName
         };
       }
       case "seed-cache":
-        return seedCacheFromPayload(dateArg);
+        return seedCacheFromPayload(app, dateArg);
       case "cache-snapshot":
         return buildCacheSnapshot();
       case "refresh":
@@ -2768,8 +3032,12 @@ async function handleEmbedCall(app, callType, dateArg, _modifierIgnored, dayName
       case "navigate":
         return date ? await navigateDaily(app, settings, date) : { created: false, cancelled: true };
       case "draw-week": {
-        if (!date) return [false, void 0];
-        const weekJot = getCachedWeeklyJot(dayName, date.getFullYear());
+        if (!date) return [false, void 0, 0, 0];
+        const { week, weekYear } = getWeekInfo(
+          date,
+          settings.fdow
+        );
+        const weekJot = getCachedWeeklyJot(week, weekYear);
         return [
           Boolean(weekJot),
           weekJot?.hasTasks,
@@ -2778,7 +3046,7 @@ async function handleEmbedCall(app, callType, dateArg, _modifierIgnored, dayName
         ];
       }
       case "navigate-week":
-        return date && dayName !== void 0 && dayName !== "" ? await navigateWeekly(app, settings, date, dayName) : { created: false, cancelled: true };
+        return date ? await navigateWeekly(app, settings, date) : { created: false, cancelled: true };
       case "draw-month": {
         if (!date) return [false, void 0];
         const monthJot = getCachedMonthlyJot(date);
@@ -2797,7 +3065,7 @@ async function handleEmbedCall(app, callType, dateArg, _modifierIgnored, dayName
     }
   } catch (error) {
     console.error(`Calendar Pro embed call "${callType}" failed:`, error);
-    return embedCallFallback(callType, settings);
+    return embedCallFallback(callType, settings, date);
   }
 }
 
@@ -2841,9 +3109,9 @@ var REPORT_KINDS = {
     }))
   }
 };
-async function buildCalendarSection(app, settings, month, year, style) {
+async function buildCalendarSection(app, settings, month, year, style, providedJots) {
   const monthYear = formatMonthYear(month, year);
-  const dailyJots = style.withLinks === false ? /* @__PURE__ */ new Map() : await fetchDailyJotsForMonth(app, monthYear, settings.tags);
+  const dailyJots = providedJots ?? (style.withLinks === false ? /* @__PURE__ */ new Map() : await fetchDailyJotsForMonth(app, monthYear, settings.tags));
   const headerName = `Calendar (${MONTH_NAMES[month - 1]}-${year}):`;
   const table = createMonthlyCalendarMarkdown(dailyJots, monthYear, {
     fdow: settings.fdow,
@@ -2863,22 +3131,46 @@ async function openCalendarReport(app, kind, settings) {
   const now = /* @__PURE__ */ new Date();
   const timestamp = formatGeneratedTimestamp(now);
   const { months, ...style } = REPORT_KINDS[kind];
+  const monthList = months(now);
+  const monthYears = monthList.map(
+    ({ month, year }) => formatMonthYear(month, year)
+  );
+  const jotMaps = await fetchDailyJotMapsForMonths(
+    app,
+    settings.tags,
+    monthYears
+  );
   const sections = await Promise.all(
-    months(now).map(
-      ({ month, year }) => buildCalendarSection(app, settings, month, year, {
-        ...style,
-        timestamp
-      })
+    monthList.map(
+      ({ month, year }) => buildCalendarSection(
+        app,
+        settings,
+        month,
+        year,
+        { ...style, timestamp },
+        jotMaps.get(formatMonthYear(month, year))
+      )
     )
   );
   const finalContent = sections.join("");
-  const noteUUID = await getOrCreateReportNote(app, kind);
-  await app.replaceNoteContent({ uuid: noteUUID }, finalContent);
+  let noteUUID = await getOrCreateReportNote(app, kind);
+  try {
+    await app.replaceNoteContent({ uuid: noteUUID }, finalContent);
+  } catch (error) {
+    console.warn(
+      `Calendar Pro: could not replace the ${kind} report note; resolving it by name and retrying.`,
+      error
+    );
+    await clearReportNoteUUID(app, kind);
+    noteUUID = await getOrCreateReportNote(app, kind);
+    await app.replaceNoteContent({ uuid: noteUUID }, finalContent);
+  }
   await app.navigate(`https://www.amplenote.com/notes/${noteUUID}`);
   return noteUUID;
 }
 async function openMarkdownCalendar(app) {
   try {
+    let currentSettings = loadSettings(app);
     for (; ; ) {
       const result = await app.prompt(
         "Open a Calendar Pro note (or change Settings)",
@@ -2896,12 +3188,15 @@ async function openMarkdownCalendar(app) {
       if (!result) return void 0;
       const choice = Array.isArray(result) ? result[0] : result;
       if (choice === "settings") {
-        await promptSettings(app);
+        const settingsResult = await promptSettings(app);
+        if (settingsResult?.settings) {
+          currentSettings = settingsResult.settings;
+        }
         continue;
       }
       const kind = KIND_BY_CHOICE[choice];
       if (!kind) return void 0;
-      return openCalendarReport(app, kind, loadSettings(app));
+      return await openCalendarReport(app, kind, currentSettings);
     }
   } catch (error) {
     console.error("Calendar Pro failed:", error);
@@ -2970,9 +3265,9 @@ async function insertMonthlyCalendar(app) {
 // anp-10-calendar-pro/calendar-pro.js
 var calendar_pro_default = {
   appOption: {
-    "1. Single Month (Peek Viewer)": openPeekViewer,
-    "2. Full Year (Full-Screen Viewer)": openFullYearViewer,
-    "3. Month / Quarter / Year Notes": openMarkdownCalendar
+    "Single Month (Peek Viewer)": openPeekViewer,
+    "Full Year (Full-Screen Viewer)": openFullYearViewer,
+    "Month / Quarter / Year Notes": openMarkdownCalendar
   },
   insertText: {
     Monthly: insertMonthlyCalendar
