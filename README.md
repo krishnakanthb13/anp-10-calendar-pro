@@ -1,1 +1,102 @@
-# anp-10-calendar-pro
+# Calendar Pro (anp-10-calendar-pro)
+
+Two calendars in one plugin: interactive **peek/full-year embeds** plus generated **markdown calendar notes** — all sharing a single settings object, themes, and tags.
+
+## Quick Start
+
+1. Install **`build/calendar-pro.compiled.js`** as an Amplenote plugin (copy its contents into a new plugin).
+2. From the app menu, choose:
+    - **1. Single Month (Peek Viewer)** — month calendar in the Peek Viewer, or
+    - **2. Full Year (Full-Screen Viewer)** — all 12 months full-screen, or
+    - **3. Month / Quarter / Year Notes** — generate a markdown calendar note.
+3. First run: open **3. Month / Quarter / Year Notes → Settings** (or the gear button in either viewer) and confirm the **start day** and **tags** (defaults: Monday, `daily-jots`).
+
+Developers:
+
+```powershell
+node esbuild.js 10   # from repo root -> build/calendar-pro.compiled.js
+node --experimental-vm-modules node_modules/jest/bin/jest.js anp-10-calendar-pro/test/calendar-pro.test.js --runInBand
+```
+
+## Features
+
+### Three views
+
+| #   | Option                             | What you get                                                                                                                                                                                                                                                                                     |
+| --- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | **Single Month (Peek Viewer)**     | One-month Flatpickr calendar in a scrollable card shell: brand topbar (Today / Refresh / Theme / Settings), custom month navigation + picker, week-number column, a compact Monthly-note icon button beside the month selector, then the tags + jot-count pill and a segmented cache footer pill |
+| 2   | **Full Year (Full-Screen Viewer)** | Sticky glass header with big year title + note counts, 12 bento month cards (current month ringed with a **NOW** badge, ghost month numerals), a floating legend pill, and a floating segmented cache pill (freshness dot + time + Refresh)                                                      |
+| 3   | **Month / Quarter / Year Notes**   | One prompt: **Current Month**, **Current Quarter** (last 3 months), **Current Year** markdown notes — or **Settings** — writing to cached report notes tagged `-reports/-calendar-pro`                                                                                                           |
+
+`insertText` → **Monthly** also remains: pick a month/year (defaults to the current month) and insert that month's markdown calendar at the cursor, optionally without daily links.
+
+### Month & year selection
+
+- **Peek:** `‹ December 2026 ›` bar — chevrons step one month; clicking the title opens a picker panel with a year stepper and a 12-month grid (displayed month filled, today's month ringed, **Today** shortcut, Esc/Close to dismiss).
+- **Full Year:** click the big year title to open a 12-year chip strip (selected filled, current year ringed, `‹ ›` paging by 12 years) — one click to any nearby year, plus Prev/Next/Today buttons.
+
+### Clicking notes (single click, no modifiers)
+
+Clicking a day, week number, or month title (or pressing **Enter/Space** on a focused year-view cell):
+
+- **Existing note** → opens immediately.
+- **Missing note** → a confirmation prompt shows the exact name and tags; confirm creates it, cancel/uncheck aborts.
+
+Created names always carry the selected tags (up to 10): daily `February 3, 2026`, weekly `Week 12 of 2026`, monthly `Month of February, 2026`.
+
+### Indicators (each independently toggleable)
+
+- **Word-count dot** (top-left corner, comparative): bucketed against the longest fetched jot (short → longest), tooltip shows the exact count, legend in the year view. Off = note contents are not fetched.
+- **Task dot** (bottom-left corner, stacked under the word-count dot in the same left column): blue = open tasks, green = all done. Hovering a date also shows its word count and task counts. Off = task data is not fetched.
+- **Weekend highlighting**: Saturday/Sunday in a distinct colour in both viewers.
+
+### Browser cache & Refresh
+
+The first open fetches your notes once; after that, both viewers open **instantly from a browser-localStorage cache** (jot metadata only — dates, UUIDs, word/task counts; never note content), including month/year navigation and close/reopen. The data is re-fetched **only** when you press **Refresh** (topbar button or the footer pill's button, in either viewer) — which first shows a pop-up explaining that the refresh may take a few moments depending on how many notes match your tags and on your device/connection speed — or when the cache no longer matches your settings (tags/dots/task toggles changed, or a year viewed for the first time). A segmented footer pill at the bottom of each viewer shows a freshness dot (**green** = refreshed today, **red** = older than today, amber/pulsing = refreshing now), the refresh time, and its own small Refresh button. Notes created from a calendar click are folded straight back into the cache, so they show up immediately on the next open.
+
+### Themes
+
+The palette button in both viewers cycles **8 themes — 4 light, then 4 dark** (Light Default/Ocean/Sepia/Rose; Dark Default/Ocean/Forest/Midnight). One persisted choice shared by both viewers; text contrast is held to readable floors in every theme (muted ≥ 4.5:1, de-emphasized days ≥ 3:1).
+
+## Configuration
+
+Everything lives in **one** Amplenote setting, **`Calendar Pro Settings`**, stored as JSON and read/written only via `loadSettings`/`saveSettings` (`lib/calendarApi.js`):
+
+```json
+{
+    "fdow": 1,
+    "tags": ["daily-jots"],
+    "highlightWeekends": true,
+    "showWordCountDots": false,
+    "showTaskIndicators": true,
+    "themeIndex": 0,
+    "monthlyNoteUUID": "…",
+    "quarterlyNoteUUID": "…",
+    "yearlyNoteUUID": "…"
+}
+```
+
+| Field                              | Meaning                                                                  | Default             |
+| ---------------------------------- | ------------------------------------------------------------------------ | ------------------- |
+| `fdow`                             | First day of week, 1 = Monday … 7 = Sunday (all views + markdown tables) | `1` (Monday)        |
+| `tags`                             | Up to 10 tags filtering jots and applied to created notes                | `["daily-jots"]`    |
+| `highlightWeekends`                | Colour Sat/Sun differently                                               | `true`              |
+| `showWordCountDots`                | Comparative word-count dots (top-left)                                   | `false`             |
+| `showTaskIndicators`               | Task dot (bottom-left)                                                   | `true`              |
+| `themeIndex`                       | 0–7 cycling theme                                                        | `0` (Light Default) |
+| `monthly/quarterly/yearlyNoteUUID` | Cached markdown report notes (internal — plugin-managed)                 | —                   |
+
+Edit via **3. Month / Quarter / Year Notes → Settings** or either viewer's gear button; changes apply everywhere immediately. An absent/invalid stored value simply falls back to the defaults above. There are no environment variables; the only runtime network loads are the pinned Flatpickr 4.6.13 JS/CSS and the Material Symbols font CSS used by the embeds.
+
+## API Reference / Documentation
+
+- [CODE_DOCUMENTATION.md](./CODE_DOCUMENTATION.md) — architecture, embed protocol, data flow
+- [DESIGN_PHILOSOPHY.md](./DESIGN_PHILOSOPHY.md) — why it is built this way
+- [SECURITY.md](./SECURITY.md) — security audits (latest: 0 Critical / 0 Warning)
+- [test/calendar-pro.test.md](./test/calendar-pro.test.md) — test report (34 tests)
+
+## Contributing & License
+
+Source layout: slim entry `calendar-pro.js` composing `lib/` modules (constants, utils, state/API, embed HTML builders, features) — see [CODE_DOCUMENTATION.md](./CODE_DOCUMENTATION.md). Build with `node esbuild.js 10` from the repo root; run the Jest suite as shown in Quick Start.
+
+No `LICENSE` file is present in this folder yet; treat the plugin as internal/staging until one is added.
